@@ -81,7 +81,8 @@
         "menu_options": {
           "general": "Genel ayarlar",
           "gitignore": ".gitignore düzenle",
-          "restore": "Yapılandırmayı geri yükle"
+          "restore": "Yapılandırmayı geri yükle",
+          "signing": "Commit imzalama"
         }
       },
       "restore": {"title": "Yapılandırmayı geri yükle", "menu_options": {"restore_recent": "Yakın tarihli bir commit seç", "restore_sha": "Eski bir commit SHA'sı gir"}},
@@ -154,6 +155,18 @@
         "data_description": {
           "gitignore_content": ".gitignore dosyasının tam içeriği. Standart gitignore söz dizimi: her satıra bir desen, # ile başlayan satırlar yorumdur."
         }
+      },
+      "signing": {
+        "title": "Commit imzalama",
+        "description": "İsteğe bağlı olarak git-ha-ppens tarafından oluşturulan her commit'i bir SSH anahtarıyla imzalar; böylece GitHub veya GitLab commit'i doğrulanmış olarak gösterebilir. İmzalama varsayılan olarak kapalıdır; burada açmadığınız sürece hiçbir şey değişmez.\n\n- Parolası olmayan ayrı bir anahtar kullanın, örneğin `ssh-keygen -t ed25519 -N \"\" -f /config/.ssh/git_signing` ile oluşturulmuş.\n- Açık anahtarı Git sunucunuza **imzalama anahtarı** olarak ekleyin (yalnızca kimlik doğrulama anahtarı olarak değil).\n- Git e-postası bu hesabın doğrulanmış bir e-posta adresiyle eşleşmelidir.\n\nİmzalama açıkken imzalanamayan bir commit oluşturulmaz. Değişiklikleriniz çalışma dizininde kalır ve bir onarım sorunu açıklar.",
+        "data": {
+          "commit_signing": "Commit'leri SSH anahtarıyla imzala",
+          "signing_key_path": "SSH imzalama anahtarı yolu"
+        },
+        "data_description": {
+          "commit_signing": "Home Assistant ana makinesinde Git 2.34 veya daha yenisi ve ssh-keygen gerektirir.",
+          "signing_key_path": "Özel anahtarın mutlak yolu. Depo içindeki bir anahtar .gitignore ile hariç tutulmalıdır."
+        }
       }
     },
     "error": {
@@ -171,7 +184,11 @@
       "stale_restore_preview": "Önizlemeden sonra geçmiş değişti. Hedefi yeniden seçin.",
       "confirm_restore": "Geri yüklemeyi açıkça onaylamalısınız.",
       "restore_validation_failed": "Geçmiş yapılandırma doğrulanamadı ve tüm değişiklikler geri alındı.",
-      "restore_failed": "Geri yükleme başarısız oldu ve geri alındı. Günlükleri kontrol edin."
+      "restore_failed": "Geri yükleme başarısız oldu ve geri alındı. Günlükleri kontrol edin.",
+      "signing_key_not_found": "İmzalama anahtarı bulunamadı veya okunamıyor. Okunabilir bir özel anahtar dosyasının mutlak yolunu girin.",
+      "signing_not_supported": "SSH ile commit imzalama, Home Assistant ana makinesinde Git 2.34 veya daha yenisi ve ssh-keygen gerektirir.",
+      "signing_key_not_ignored": "İmzalama anahtarı deponun içinde ve commit'lenebilir. Onu .gitignore ile hariç tutun (örneğin `.ssh/`) ve izlenmediğinden emin olun.",
+      "signing_test_failed": "Bu anahtarla yapılan test imzası başarısız oldu. Parolası olmayan özel bir SSH anahtarı kullanın ve dosya izinlerini kontrol edin."
     },
     "abort": {
       "restore_preview_missing": "Önizlemenin süresi doldu. Geri yüklemeyi yeniden başlatın.",
@@ -344,6 +361,10 @@
     "large_git_garbage": {
       "title": "Git deposu çok fazla artık veri içeriyor",
       "description": "Bu deponun Git dizini, yarıda kalan Git işlemlerinden arta kalan {garbage_size} GiB geçici dosya içeriyor. Bunlar yapılandırma geçmişinizin parçası değildir ve yalnızca disk alanı kaplar.\n\n`git_ha_ppens.gc` eylemini çalıştırın veya **Ayarlar → Cihazlar ve hizmetler → git-ha-ppens → Yapılandır** altında **Otomatik Git çöp toplama** seçeneğini etkinleştirin. Git yalnızca iki haftadan eski artıkları kaldırır, çünkü daha yeni dosyalar hâlâ çalışan bir Git işlemine ait olabilir. 1 GiB'den az artık veri kaldığında bu onarım kaybolur."
+    },
+    "commit_signing_failed": {
+      "title": "Commit'ler imzalanamıyor",
+      "description": "Commit imzalama açık, ancak bir commit imzalanamadı. İmzalama açıkken git-ha-ppens asla imzasız commit oluşturmaz; bu nedenle yapılandırma değişiklikleri sorun giderilene kadar commit'lenmeden çalışma dizininde kalır.\n\nHata: `{error}`\n\n1. İmzalama anahtarının yapılandırılan yolda bulunduğunu, Home Assistant tarafından okunabildiğini ve parolası olmadığını kontrol edin.\n2. Anahtarı **Ayarlar → Cihazlar ve hizmetler → git-ha-ppens → Yapılandır → Commit imzalama** altında düzeltin veya imzalamayı orada kapatın.\n3. Bu onarım, bir sonraki başarıyla imzalanmış commit'ten sonra kaybolacaktır."
     }
   },
   "services": {

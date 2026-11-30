@@ -81,7 +81,8 @@
         "menu_options": {
           "general": "General Settings",
           "gitignore": "Edit .gitignore",
-          "restore": "Restore configuration"
+          "restore": "Restore configuration",
+          "signing": "Commit signing"
         }
       },
       "restore": {
@@ -166,6 +167,18 @@
         "data_description": {
           "gitignore_content": "Full contents of the .gitignore file. Standard gitignore syntax: one pattern per line, lines starting with # are comments."
         }
+      },
+      "signing": {
+        "title": "Commit signing",
+        "description": "Optionally sign every commit created by git-ha-ppens with an SSH key so that GitHub or GitLab can show it as verified. Signing is off by default; nothing changes unless you turn it on here.\n\n- Use a dedicated key without a passphrase, for example created with `ssh-keygen -t ed25519 -N \"\" -f /config/.ssh/git_signing`.\n- Add its public key to your Git host as a **signing key** (not only as an authentication key).\n- The Git email must match a verified email address of that account.\n\nWhile signing is on, a commit that cannot be signed is not created. Your changes stay in the working tree and a repair explains the problem.",
+        "data": {
+          "commit_signing": "Sign commits with an SSH key",
+          "signing_key_path": "SSH signing key path"
+        },
+        "data_description": {
+          "commit_signing": "Requires Git 2.34 or newer and ssh-keygen on the Home Assistant host.",
+          "signing_key_path": "Absolute path to the private key. A key inside the repository must be excluded by .gitignore."
+        }
       }
     },
     "error": {
@@ -183,7 +196,11 @@
       "stale_restore_preview": "Repository history changed after the preview. Select the target again and review the updated changes.",
       "confirm_restore": "You must explicitly confirm the restore.",
       "restore_validation_failed": "The historical configuration failed validation. All restore changes were rolled back.",
-      "restore_failed": "The restore failed and was rolled back. Check the Home Assistant logs."
+      "restore_failed": "The restore failed and was rolled back. Check the Home Assistant logs.",
+      "signing_key_not_found": "The signing key was not found or cannot be read. Enter the absolute path to a readable private key file.",
+      "signing_not_supported": "SSH commit signing requires Git 2.34 or newer and ssh-keygen on the Home Assistant host.",
+      "signing_key_not_ignored": "The signing key is inside the repository and could be committed. Exclude it in .gitignore (for example `.ssh/`) and make sure it is not tracked.",
+      "signing_test_failed": "A test signature with this key failed. Use a private SSH key without a passphrase and check its file permissions."
     },
     "abort": {
       "restore_preview_missing": "The restore preview expired. Start the restore flow again.",
@@ -356,6 +373,10 @@
     "large_git_garbage": {
       "title": "Git repository contains large leftover data",
       "description": "The Git directory of this repository contains {garbage_size} GiB of leftover temporary files from interrupted Git operations. They are not part of your configuration history and only use disk space.\n\nRun the `git_ha_ppens.gc` action, or enable **Automatic Git garbage collection** under **Settings → Devices & services → git-ha-ppens → Configure**. Git only removes leftovers older than two weeks, because newer files may still belong to a running Git operation. This repair disappears once less than 1 GiB of leftover data remains."
+    },
+    "commit_signing_failed": {
+      "title": "Commits cannot be signed",
+      "description": "Commit signing is enabled, but a commit could not be signed. git-ha-ppens never creates unsigned commits while signing is on, so configuration changes stay uncommitted in the working tree until this is fixed.\n\nError: `{error}`\n\n1. Check that the signing key exists at the configured path, is readable by Home Assistant and has no passphrase.\n2. Correct the key under **Settings → Devices & services → git-ha-ppens → Configure → Commit signing**, or turn commit signing off there.\n3. This repair disappears after the next successfully signed commit."
     }
   },
   "services": {

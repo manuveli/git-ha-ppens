@@ -12,11 +12,14 @@ from homeassistant.core import HomeAssistant
 from .const import (
     CONF_AUTH_TOKEN,
     CONF_AUTH_USERNAME,
+    CONF_COMMIT_SIGNING,
     CONF_GIT_EMAIL,
     CONF_GIT_USER,
     CONF_REMOTE_URL,
     CONF_REPO_PATH,
+    CONF_SIGNING_KEY_PATH,
     CONF_SSH_KEY_PATH,
+    DEFAULT_COMMIT_SIGNING,
     DOMAIN,
 )
 from .git_manager import GitError, GitManager
@@ -84,6 +87,13 @@ async def async_get_config_entry_diagnostics(
                 migration_assessment.eligible
             ),
             "repository_layout_migration_reason": migration_assessment.reason,
+        }
+
+        diagnostics["commit_signing"] = {
+            "enabled": entry.data.get(
+                CONF_COMMIT_SIGNING, DEFAULT_COMMIT_SIGNING
+            ),
+            "failure": git_manager.signing_failure is not None,
         }
 
         # Current status
@@ -172,5 +182,7 @@ def _redact_config(config: dict[str, Any]) -> dict[str, Any]:
     # Redact SSH key path partially
     if redacted.get(CONF_SSH_KEY_PATH):
         redacted[CONF_SSH_KEY_PATH] = "**REDACTED**"
+    if redacted.get(CONF_SIGNING_KEY_PATH):
+        redacted[CONF_SIGNING_KEY_PATH] = "**REDACTED**"
 
     return redacted

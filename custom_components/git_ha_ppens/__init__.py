@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from datetime import timedelta
 
 import voluptuous as vol
@@ -19,6 +20,10 @@ from .backup_gitignore import (
     async_migrate_backup_gitignore,
     is_core_config_repository,
 )
+from .commit_signing import (
+    delete_commit_signing_issue,
+    sync_commit_signing_issue,
+)
 from .const import (
     ATTR_MESSAGE,
     AUTH_SSH,
@@ -34,6 +39,7 @@ from .const import (
     CONF_AUTO_PULL,
     CONF_AUTO_PUSH,
     CONF_COMMIT_INTERVAL,
+    CONF_COMMIT_SIGNING,
     CONF_FETCH_INTERVAL,
     CONF_GIT_EMAIL,
     CONF_GIT_USER,
@@ -43,10 +49,12 @@ from .const import (
     CONF_REMOTE_URL,
     CONF_REPO_PATH,
     CONF_SCAN_INTERVAL,
+    CONF_SIGNING_KEY_PATH,
     CONF_SSH_KEY_PATH,
     CORE_BACKUP_GITIGNORE_ENTRIES,
     DEFAULT_AUTO_GC,
     DEFAULT_AUTO_GC_INTERVAL_DAYS,
+    DEFAULT_COMMIT_SIGNING,
     DEFAULT_FETCH_INTERVAL,
     DEFAULT_PRE_DEPLOY_CHECK,
     DEFAULT_SCAN_INTERVAL,
@@ -316,7 +324,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     git_email = data.get(CONF_GIT_EMAIL, "")
 
     # Create git manager
-    git_manager = GitManager(repo_path, git_user, git_email)
+    # Commit signing is opt-in (#85): without the option the manager gets no
+    # key and every Git command runs exactly as before.
+    signing_key_path = (
+        data.get(CONF_SIGNING_KEY_PATH, "")
+        if data.get(CONF_COMMIT_SIGNING, DEFAULT_COMMIT_SIGNING)
+        else ""
+    )
+    git_manager = GitManager(
+        repo_path,
+        git_user,
+        git_email,
+        signing_key_path=signing_key_path or None,
+    )
+    if not git_manager.signing_enabled:
+        delete_commit_signing_issue(hass, entry.entry_id)
+    elif not await hass.async_add_executor_job(
+        os.path.isfile, signing_key_path
+    ):
+        # Report a moved or deleted key right away instead of after the first
+        # failed commit. Commits stay blocked until the key is back.
+        git_manager.record_signing_failure(
+            f"Signing key not found: {signing_key_path}"
+        )
 
     # Verify git is installed
     if not await git_manager.is_git_installed():
@@ -543,6 +573,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 repo_path,
             )
 
+    if git_manager.signing_enabled:
+        # Every commit path ends in a coordinator refresh, so aligning the
+        # repair after each refresh covers all of them in one place. Entries
+        # without signing never register this listener.
+        entry.async_on_unload(
+            coordinator.async_add_listener(
+                lambda: sync_commit_signing_issue(
+                    hass, entry.entry_id, git_manager
+                )
+            )
+        )
+
     await coordinator.async_load_stored_timestamps()
     if initial_push_succeeded:
         await coordinator.async_record_push_time()
@@ -712,6 +754,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     delete_remote_authentication_issue(hass, entry.entry_id)
     delete_push_rejected_issue(hass, entry.entry_id)
     delete_large_git_garbage_issue(hass, entry.entry_id)
+    delete_commit_signing_issue(hass, entry.entry_id)
 
 
 def _register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:

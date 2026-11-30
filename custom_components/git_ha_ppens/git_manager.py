@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import re
+import shutil
 import stat
 import time
 import uuid
@@ -24,6 +25,7 @@ from .const import (
     PUSH_REJECTED_OTHER,
     PUSH_REJECTED_PROTECTED_BRANCH,
     SECRET_PATTERNS,
+    SSH_SIGNING_MIN_GIT_VERSION,
     is_local_http_remote_url,
 )
 
@@ -50,6 +52,28 @@ _REMOTE_AUTH_ERROR_MARKERS: tuple[str, ...] = (
     "token has expired",
 )
 _REMOTE_PERMISSION_DENIED = re.compile(r"permission to \S+ denied to ")
+
+# "git commit" reports every failed signature with this line. Disk or
+# permission problems while writing the object print it as well, so it is
+# only treated as a signing failure together with one of the signer markers.
+_COMMIT_OBJECT_WRITE_FAILED = "failed to write commit object"
+# Lower-case fragments of ssh-keygen/Git output when a commit cannot be signed
+# (missing, unreadable, encrypted or invalid key, outdated OpenSSH).
+_COMMIT_SIGNING_ERROR_MARKERS: tuple[str, ...] = (
+    "couldn't load public key",
+    "no private key found",
+    "load key",
+    "passphrase",
+    "-y sign",
+    "failed to sign",
+    "ssh-keygen",
+    "signing key",
+)
+
+# Signing a single test buffer is instantaneous; a slow signer means it is
+# waiting for input that will never arrive in Home Assistant.
+_SIGNING_TEST_TIMEOUT_SECONDS = 15
+_GIT_VERSION_PATTERN = re.compile(r"git version (\d+)\.(\d+)")
 
 # Lower-case fragments of Git output that mean the remote (or Git itself, for a
 # diverged branch) refused the push. "[remote failure]" and transport errors are
@@ -204,6 +228,11 @@ def parse_count_objects(output: str) -> dict[str, int]:
     return stats
 
 
+def _is_readable_file(path: str) -> bool:
+    """Return whether path is a regular file the current user can read."""
+    return os.path.isfile(path) and os.access(path, os.R_OK)
+
+
 def _directory_size(path: Path) -> int:
     """Return the apparent size of all files below a directory.
 
@@ -241,6 +270,26 @@ class GitError(Exception):
 
 class RemoteAuthenticationError(GitError):
     """Raised when the remote rejects or cannot obtain credentials."""
+
+
+class CommitSigningError(GitError):
+    """Raised when commit signing is enabled but a commit cannot be signed."""
+
+
+def is_commit_signing_failure_message(message: str) -> bool:
+    """Return whether a failed "git commit" was caused by its signature."""
+    lowered = message.lower()
+    return _COMMIT_OBJECT_WRITE_FAILED in lowered and any(
+        marker in lowered for marker in _COMMIT_SIGNING_ERROR_MARKERS
+    )
+
+
+def parse_git_version(version_output: str) -> tuple[int, int] | None:
+    """Return (major, minor) from "git --version" output, if recognizable."""
+    match = _GIT_VERSION_PATTERN.search(version_output)
+    if match is None:
+        return None
+    return int(match.group(1)), int(match.group(2))
 
 
 def is_remote_authentication_message(message: str) -> bool:
@@ -357,16 +406,62 @@ class GitManager:
         repo_path: str,
         git_user: str = "",
         git_email: str = "",
+        *,
+        signing_key_path: str | None = None,
     ) -> None:
-        """Initialize the git manager."""
+        """Initialize the git manager.
+
+        Args:
+            signing_key_path: SSH key used to sign every commit this manager
+                creates. None (the default) leaves Git's behavior untouched.
+        """
         self._repo_path = repo_path
         self._git_user = git_user
         self._git_email = git_email
+        self._signing_key_path = signing_key_path or None
+        self._signing_failure: str | None = None
 
     @property
     def repo_path(self) -> str:
         """Return the repository path."""
         return self._repo_path
+
+    @property
+    def signing_enabled(self) -> bool:
+        """Return whether commits are signed with an SSH key."""
+        return self._signing_key_path is not None
+
+    @property
+    def signing_failure(self) -> str | None:
+        """Return the last commit signing error until a commit succeeds."""
+        return self._signing_failure
+
+    def record_signing_failure(self, message: str) -> None:
+        """Remember a signing problem detected outside of "git commit"."""
+        if self.signing_enabled:
+            self._signing_failure = message
+
+    def _git_config_env(self) -> dict[str, str]:
+        """Return per-command Git configuration passed via the environment.
+
+        Nothing is written to the repository's Git config, so the user's own
+        Git commands keep their settings. Without commit signing this is
+        exactly the configuration used before signing support existed.
+        """
+        entries = [("safe.directory", os.path.realpath(self._repo_path))]
+        if self._signing_key_path is not None:
+            entries.extend(
+                (
+                    ("gpg.format", "ssh"),
+                    ("user.signingkey", self._signing_key_path),
+                    ("commit.gpgsign", "true"),
+                )
+            )
+        env = {"GIT_CONFIG_COUNT": str(len(entries))}
+        for index, (key, value) in enumerate(entries):
+            env[f"GIT_CONFIG_KEY_{index}"] = key
+            env[f"GIT_CONFIG_VALUE_{index}"] = value
+        return env
 
     async def get_repository_metrics(self) -> RepositoryMetrics:
         """Return on-disk size metrics for the repository's Git directory.
@@ -444,9 +539,7 @@ class GitManager:
                     **os.environ,
                     "GIT_TERMINAL_PROMPT": "0",
                     "LC_ALL": "C",
-                    "GIT_CONFIG_COUNT": "1",
-                    "GIT_CONFIG_KEY_0": "safe.directory",
-                    "GIT_CONFIG_VALUE_0": os.path.realpath(self._repo_path),
+                    **self._git_config_env(),
                     **(extra_env or {}),
                 },
             )
@@ -466,6 +559,16 @@ class GitManager:
             error_msg = stderr or stdout or f"Git command failed with code {process.returncode}"
             safe_error = self._redact_text(error_msg)
             _LOGGER.error("Git command failed: %s -> %s", safe_cmd, safe_error)
+            # Checked before authentication: an unreadable signing key reports
+            # "Permission denied", which is not a remote credential problem.
+            if (
+                self.signing_enabled
+                and args
+                and args[0] == "commit"
+                and is_commit_signing_failure_message(safe_error)
+            ):
+                self._signing_failure = safe_error
+                raise CommitSigningError(safe_error)
             if is_remote_authentication_message(safe_error):
                 raise RemoteAuthenticationError(safe_error)
             # "! [rejected]" is also printed by fetch and pull.
@@ -475,6 +578,13 @@ class GitManager:
                     raise RemotePushRejectedError(safe_error, reason)
             raise GitError(safe_error)
 
+        if (
+            self.signing_enabled
+            and args
+            and args[0] == "commit"
+            and process.returncode == 0
+        ):
+            self._signing_failure = None
         return stdout
 
     async def is_git_installed(self) -> bool:
@@ -1228,6 +1338,38 @@ class GitManager:
 
         return f"Auto: {len(files)} files changed"
 
+    def _merge_commit_args(self) -> tuple[str, ...]:
+        """Return extra merge options needed for signed merge commits.
+
+        With signing, the merge stops before committing so the merge commit is
+        created by a separate, classifiable "git commit". If that signature
+        fails, MERGE_HEAD reliably exists and "merge --abort" restores the
+        previous state on every Git version. Without signing nothing changes.
+        Fast-forward merges are unaffected by --no-commit.
+        """
+        return ("--no-commit",) if self.signing_enabled else ()
+
+    async def _commit_pending_merge(self) -> None:
+        """Create the signed merge commit left pending by --no-commit.
+
+        Raises:
+            CommitSigningError: If the merge commit cannot be signed. The
+                merge is aborted first, so no unsigned or half-merged state
+                remains in the working tree.
+        """
+        if not self.signing_enabled:
+            return
+        merge_head = await self._run_git(
+            "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False
+        )
+        if not merge_head:
+            return
+        try:
+            await self._run_git("commit", "--no-edit")
+        except CommitSigningError:
+            await self._run_git("merge", "--abort", check=False)
+            raise
+
     async def push(
         self,
         *,
@@ -1375,8 +1517,13 @@ class GitManager:
                 try:
                     await self._run_git(
                         "merge", "--allow-unrelated-histories", "--no-edit",
+                        *self._merge_commit_args(),
                         remote_ref,
                     )
+                    await self._commit_pending_merge()
+                except CommitSigningError:
+                    # Not a rejection: the merge itself could not be signed.
+                    raise
                 except GitError as conflict_err:
                     if rejection is None:
                         raise
@@ -1504,9 +1651,11 @@ class GitManager:
                 "pull",
                 "--no-rebase",
                 "--no-edit",
+                *self._merge_commit_args(),
                 "origin",
                 branch,
             )
+            await self._commit_pending_merge()
         except GitError:
             # A failed merge can leave MERGE_HEAD, conflict markers, and an
             # unmerged index behind. Abort best-effort before surfacing the
@@ -2246,6 +2395,83 @@ class GitManager:
             "config", "core.sshCommand", ssh_command
         )
         _LOGGER.info("SSH authentication configured with key: %s", ssh_key_path)
+
+    async def validate_ssh_signing_key(self, key_path: str) -> str | None:
+        """Check that commits can be signed with the given SSH key.
+
+        Only called when the user enables commit signing, so installations
+        without signing never run these checks.
+
+        Returns:
+            None if signing works, otherwise a config flow error key.
+        """
+        if not key_path or not os.path.isabs(key_path):
+            return "signing_key_not_found"
+        if not await asyncio.to_thread(_is_readable_file, key_path):
+            return "signing_key_not_found"
+
+        version = parse_git_version(await self.get_git_version())
+        if version is None or version < SSH_SIGNING_MIN_GIT_VERSION:
+            return "signing_not_supported"
+        if await asyncio.to_thread(shutil.which, "ssh-keygen") is None:
+            return "signing_not_supported"
+
+        if await self._is_signing_key_exposed(key_path):
+            return "signing_key_not_ignored"
+        if not await self._can_sign_with(key_path):
+            return "signing_test_failed"
+        return None
+
+    async def _is_signing_key_exposed(self, key_path: str) -> bool:
+        """Return whether a key inside the repository could be committed."""
+        repo = os.path.realpath(self._repo_path)
+        key = os.path.realpath(key_path)
+        if os.path.commonpath([repo, key]) != repo:
+            return False
+        relative = os.path.relpath(key, repo)
+        tracked = await self._run_git(
+            "ls-files", "--", relative, check=False
+        )
+        if tracked:
+            return True
+        ignored = await self._run_git(
+            "check-ignore", "--", relative, check=False
+        )
+        return not ignored
+
+    async def _can_sign_with(self, key_path: str) -> bool:
+        """Sign a test buffer exactly like Git does for SSH signatures."""
+        try:
+            process = await asyncio.create_subprocess_exec(
+                "ssh-keygen", "-Y", "sign", "-n", "git", "-f", key_path,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                # No controlling terminal and no askpass: a key protected by a
+                # passphrase must fail here instead of waiting for input.
+                start_new_session=True,
+                env={**os.environ, "SSH_ASKPASS_REQUIRE": "never"},
+            )
+        except OSError as err:
+            _LOGGER.warning("Could not run ssh-keygen: %s", err)
+            return False
+        try:
+            stdout, stderr = await asyncio.wait_for(
+                process.communicate(b"git-ha-ppens signing test\n"),
+                timeout=_SIGNING_TEST_TIMEOUT_SECONDS,
+            )
+        except TimeoutError:
+            process.kill()
+            await process.wait()
+            _LOGGER.warning("Test signature timed out")
+            return False
+        if process.returncode != 0 or b"BEGIN SSH SIGNATURE" not in stdout:
+            _LOGGER.warning(
+                "Test signature failed: %s",
+                stderr.decode("utf-8", errors="replace").strip(),
+            )
+            return False
+        return True
 
     @staticmethod
     def _redact_url(url: str) -> str:

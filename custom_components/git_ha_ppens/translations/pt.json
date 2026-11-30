@@ -81,7 +81,8 @@
         "menu_options": {
           "general": "Configurações gerais",
           "gitignore": "Editar .gitignore",
-          "restore": "Restaurar configuração"
+          "restore": "Restaurar configuração",
+          "signing": "Assinatura de commits"
         }
       },
       "restore": {"title": "Restaurar configuração", "menu_options": {"restore_recent": "Escolher um commit recente", "restore_sha": "Inserir o SHA de um commit anterior"}},
@@ -154,6 +155,18 @@
         "data_description": {
           "gitignore_content": "Conteúdo completo do ficheiro .gitignore. Sintaxe gitignore padrão: um padrão por linha, linhas começadas por # são comentários."
         }
+      },
+      "signing": {
+        "title": "Assinatura de commits",
+        "description": "Assina opcionalmente cada commit criado pelo git-ha-ppens com uma chave SSH, para que o GitHub ou o GitLab o mostrem como verificado. A assinatura está desativada por predefinição; nada muda enquanto não a ativares aqui.\n\n- Usa uma chave dedicada sem frase-passe, por exemplo criada com `ssh-keygen -t ed25519 -N \"\" -f /config/.ssh/git_signing`.\n- Adiciona a chave pública ao teu servidor Git como **chave de assinatura** (não apenas como chave de autenticação).\n- O email do Git tem de corresponder a um endereço de email verificado dessa conta.\n\nEnquanto a assinatura estiver ativa, um commit que não possa ser assinado não é criado. As tuas alterações permanecem no diretório de trabalho e uma reparação explica o problema.",
+        "data": {
+          "commit_signing": "Assinar commits com uma chave SSH",
+          "signing_key_path": "Caminho da chave de assinatura SSH"
+        },
+        "data_description": {
+          "commit_signing": "Requer Git 2.34 ou mais recente e ssh-keygen no anfitrião do Home Assistant.",
+          "signing_key_path": "Caminho absoluto para a chave privada. Uma chave dentro do repositório tem de estar excluída no .gitignore."
+        }
       }
     },
     "error": {
@@ -171,7 +184,11 @@
       "stale_restore_preview": "O histórico mudou após a pré-visualização. Seleciona novamente o destino.",
       "confirm_restore": "Tens de confirmar explicitamente a restauração.",
       "restore_validation_failed": "A configuração histórica falhou a validação e todas as alterações foram revertidas.",
-      "restore_failed": "A restauração falhou e foi revertida. Verifica os registos."
+      "restore_failed": "A restauração falhou e foi revertida. Verifica os registos.",
+      "signing_key_not_found": "A chave de assinatura não foi encontrada ou não pode ser lida. Introduz o caminho absoluto para um ficheiro de chave privada legível.",
+      "signing_not_supported": "A assinatura de commits com SSH requer Git 2.34 ou mais recente e ssh-keygen no anfitrião do Home Assistant.",
+      "signing_key_not_ignored": "A chave de assinatura está dentro do repositório e pode ser incluída num commit. Exclui-a no .gitignore (por exemplo `.ssh/`) e certifica-te de que não está rastreada.",
+      "signing_test_failed": "Uma assinatura de teste com esta chave falhou. Usa uma chave SSH privada sem frase-passe e verifica as permissões do ficheiro."
     },
     "abort": {
       "restore_preview_missing": "A pré-visualização expirou. Inicia novamente a restauração.",
@@ -344,6 +361,10 @@
     "large_git_garbage": {
       "title": "O repositório Git contém muitos dados restantes",
       "description": "O diretório Git deste repositório contém {garbage_size} GiB de ficheiros temporários restantes de operações Git interrompidas. Não fazem parte do histórico da tua configuração e apenas ocupam espaço em disco.\n\nExecuta a ação `git_ha_ppens.gc` ou ativa **Recolha automática de lixo do Git** em **Definições → Dispositivos e serviços → git-ha-ppens → Configurar**. O Git só remove restos com mais de duas semanas, porque ficheiros mais recentes ainda podem pertencer a uma operação Git em curso. Esta reparação desaparece quando restar menos de 1 GiB de dados."
+    },
+    "commit_signing_failed": {
+      "title": "Não é possível assinar commits",
+      "description": "A assinatura de commits está ativa, mas não foi possível assinar um commit. Com a assinatura ativa, o git-ha-ppens nunca cria commits não assinados, pelo que as alterações de configuração permanecem por confirmar no diretório de trabalho até o problema ser resolvido.\n\nErro: `{error}`\n\n1. Verifica se a chave de assinatura existe no caminho configurado, se pode ser lida pelo Home Assistant e se não tem frase-passe.\n2. Corrige a chave em **Definições → Dispositivos e serviços → git-ha-ppens → Configurar → Assinatura de commits** ou desativa aí a assinatura.\n3. Esta reparação desaparece após o próximo commit assinado com sucesso."
     }
   },
   "services": {

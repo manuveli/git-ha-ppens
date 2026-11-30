@@ -81,7 +81,8 @@
         "menu_options": {
           "general": "Impostazioni generali",
           "gitignore": "Modifica .gitignore",
-          "restore": "Ripristina configurazione"
+          "restore": "Ripristina configurazione",
+          "signing": "Firma dei commit"
         }
       },
       "restore": {"title": "Ripristina configurazione", "menu_options": {"restore_recent": "Scegli un commit recente", "restore_sha": "Inserisci lo SHA di un commit precedente"}},
@@ -154,6 +155,18 @@
         "data_description": {
           "gitignore_content": "Contenuto completo del file .gitignore. Sintassi gitignore standard: un pattern per riga, le righe che iniziano con # sono commenti."
         }
+      },
+      "signing": {
+        "title": "Firma dei commit",
+        "description": "Firma facoltativamente ogni commit creato da git-ha-ppens con una chiave SSH, così GitHub o GitLab possono mostrarlo come verificato. La firma è disattivata per impostazione predefinita; non cambia nulla finché non la attivi qui.\n\n- Usa una chiave dedicata senza passphrase, ad esempio creata con `ssh-keygen -t ed25519 -N \"\" -f /config/.ssh/git_signing`.\n- Aggiungi la sua chiave pubblica al tuo host Git come **chiave di firma** (non solo come chiave di autenticazione).\n- L’email Git deve corrispondere a un indirizzo email verificato di quell’account.\n\nFinché la firma è attiva, un commit che non può essere firmato non viene creato. Le tue modifiche restano nella directory di lavoro e una riparazione spiega il problema.",
+        "data": {
+          "commit_signing": "Firma i commit con una chiave SSH",
+          "signing_key_path": "Percorso della chiave di firma SSH"
+        },
+        "data_description": {
+          "commit_signing": "Richiede Git 2.34 o successivo e ssh-keygen sull’host di Home Assistant.",
+          "signing_key_path": "Percorso assoluto della chiave privata. Una chiave all’interno del repository deve essere esclusa tramite .gitignore."
+        }
       }
     },
     "error": {
@@ -171,7 +184,11 @@
       "stale_restore_preview": "La cronologia è cambiata dopo l’anteprima. Seleziona nuovamente la destinazione.",
       "confirm_restore": "Devi confermare esplicitamente il ripristino.",
       "restore_validation_failed": "La configurazione storica non ha superato la convalida e tutte le modifiche sono state annullate.",
-      "restore_failed": "Il ripristino non è riuscito ed è stato annullato. Controlla i log."
+      "restore_failed": "Il ripristino non è riuscito ed è stato annullato. Controlla i log.",
+      "signing_key_not_found": "La chiave di firma non è stata trovata o non è leggibile. Inserisci il percorso assoluto di un file di chiave privata leggibile.",
+      "signing_not_supported": "La firma SSH dei commit richiede Git 2.34 o successivo e ssh-keygen sull’host di Home Assistant.",
+      "signing_key_not_ignored": "La chiave di firma si trova nel repository e potrebbe essere inclusa in un commit. Escludila in .gitignore (ad esempio `.ssh/`) e assicurati che non sia tracciata.",
+      "signing_test_failed": "Una firma di prova con questa chiave non è riuscita. Usa una chiave SSH privata senza passphrase e controlla i permessi del file."
     },
     "abort": {
       "restore_preview_missing": "L’anteprima è scaduta. Riavvia il ripristino.",
@@ -344,6 +361,10 @@
     "large_git_garbage": {
       "title": "Il repository Git contiene molti dati residui",
       "description": "La directory Git di questo repository contiene {garbage_size} GiB di file temporanei rimasti da operazioni Git interrotte. Non fanno parte della cronologia della tua configurazione e occupano solo spazio su disco.\n\nEsegui l’azione `git_ha_ppens.gc` oppure attiva **Garbage collection automatica di Git** in **Impostazioni → Dispositivi e servizi → git-ha-ppens → Configura**. Git rimuove solo i residui più vecchi di due settimane, perché i file più recenti potrebbero appartenere a un’operazione Git ancora in corso. Questa riparazione scompare quando restano meno di 1 GiB di dati residui."
+    },
+    "commit_signing_failed": {
+      "title": "Impossibile firmare i commit",
+      "description": "La firma dei commit è attiva, ma non è stato possibile firmare un commit. Con la firma attiva git-ha-ppens non crea mai commit non firmati, quindi le modifiche alla configurazione restano non committate nella directory di lavoro finché il problema non viene risolto.\n\nErrore: `{error}`\n\n1. Verifica che la chiave di firma esista nel percorso configurato, sia leggibile da Home Assistant e non abbia una passphrase.\n2. Correggi la chiave in **Impostazioni → Dispositivi e servizi → git-ha-ppens → Configura → Firma dei commit** oppure disattiva lì la firma.\n3. Questa riparazione scomparirà dopo il prossimo commit firmato correttamente."
     }
   },
   "services": {

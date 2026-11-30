@@ -39,6 +39,7 @@ from .const import (
     CONF_AUTO_PULL,
     CONF_AUTO_PUSH,
     CONF_COMMIT_INTERVAL,
+    CONF_COMMIT_SIGNING,
     CONF_FETCH_INTERVAL,
     CONF_GIT_EMAIL,
     CONF_GIT_USER,
@@ -51,10 +52,12 @@ from .const import (
     CONF_RESTORE_PUSH,
     CONF_RESTORE_TARGET,
     CONF_SCAN_INTERVAL,
+    CONF_SIGNING_KEY_PATH,
     CONF_SSH_KEY_PATH,
     DEFAULT_AUTO_GC,
     DEFAULT_AUTO_GC_INTERVAL_DAYS,
     DEFAULT_COMMIT_INTERVAL,
+    DEFAULT_COMMIT_SIGNING,
     DEFAULT_FETCH_INTERVAL,
     DEFAULT_REPO_PATH,
     DEFAULT_SCAN_INTERVAL,
@@ -293,7 +296,57 @@ class GitHaPpensOptionsFlow(OptionsFlow):
         """Show menu with options categories."""
         return self.async_show_menu(
             step_id="init",
-            menu_options=["general", "gitignore", "restore"],
+            menu_options=["general", "gitignore", "restore", "signing"],
+        )
+
+    async def async_step_signing(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Manage optional SSH commit signing (#85).
+
+        The checks only run when the user turns signing on, so entries that
+        never open this step are not affected in any way.
+        """
+        errors: dict[str, str] = {}
+        current = self._config_entry.data
+        if user_input is not None:
+            enabled = bool(user_input.get(CONF_COMMIT_SIGNING, False))
+            key_path = str(user_input.get(CONF_SIGNING_KEY_PATH, "")).strip()
+            if enabled:
+                git_manager = GitManager(current[CONF_REPO_PATH])
+                error = await git_manager.validate_ssh_signing_key(key_path)
+                if error is not None:
+                    errors["base"] = error
+            if not errors:
+                signing_data = {
+                    CONF_COMMIT_SIGNING: enabled,
+                    CONF_SIGNING_KEY_PATH: key_path,
+                }
+                # Like the general options, settings live in entry.data and
+                # the update listener reloads the entry.
+                self.hass.config_entries.async_update_entry(
+                    self._config_entry, data={**current, **signing_data}
+                )
+                return self.async_create_entry(title="", data=signing_data)
+
+        defaults = user_input or current
+        return self.async_show_form(
+            step_id="signing",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_COMMIT_SIGNING,
+                        default=defaults.get(
+                            CONF_COMMIT_SIGNING, DEFAULT_COMMIT_SIGNING
+                        ),
+                    ): bool,
+                    vol.Optional(
+                        CONF_SIGNING_KEY_PATH,
+                        default=defaults.get(CONF_SIGNING_KEY_PATH, ""),
+                    ): str,
+                }
+            ),
+            errors=errors,
         )
 
     async def async_step_restore(

@@ -81,7 +81,8 @@
         "menu_options": {
           "general": "Paramètres généraux",
           "gitignore": "Modifier .gitignore",
-          "restore": "Restaurer la configuration"
+          "restore": "Restaurer la configuration",
+          "signing": "Signature des commits"
         }
       },
       "restore": {
@@ -157,6 +158,18 @@
         "data_description": {
           "gitignore_content": "Contenu complet du fichier .gitignore. Syntaxe gitignore standard : un pattern par ligne, les lignes commençant par # sont des commentaires."
         }
+      },
+      "signing": {
+        "title": "Signature des commits",
+        "description": "Signe éventuellement chaque commit créé par git-ha-ppens avec une clé SSH afin que GitHub ou GitLab l’affiche comme vérifié. La signature est désactivée par défaut ; rien ne change tant que vous ne l’activez pas ici.\n\n- Utilisez une clé dédiée sans phrase secrète, par exemple créée avec `ssh-keygen -t ed25519 -N \"\" -f /config/.ssh/git_signing`.\n- Ajoutez sa clé publique à votre hébergeur Git en tant que **clé de signature** (pas seulement comme clé d’authentification).\n- L’e-mail Git doit correspondre à une adresse e-mail vérifiée de ce compte.\n\nTant que la signature est active, un commit qui ne peut pas être signé n’est pas créé. Vos modifications restent dans le répertoire de travail et une réparation explique le problème.",
+        "data": {
+          "commit_signing": "Signer les commits avec une clé SSH",
+          "signing_key_path": "Chemin de la clé de signature SSH"
+        },
+        "data_description": {
+          "commit_signing": "Nécessite Git 2.34 ou plus récent et ssh-keygen sur l’hôte Home Assistant.",
+          "signing_key_path": "Chemin absolu vers la clé privée. Une clé située dans le dépôt doit être exclue via .gitignore."
+        }
       }
     },
     "error": {
@@ -174,7 +187,11 @@
       "stale_restore_preview": "L’historique a changé après l’aperçu. Sélectionnez à nouveau la cible.",
       "confirm_restore": "Vous devez confirmer explicitement la restauration.",
       "restore_validation_failed": "La configuration historique a échoué à la validation et toutes les modifications ont été annulées.",
-      "restore_failed": "La restauration a échoué et a été annulée. Consultez les journaux."
+      "restore_failed": "La restauration a échoué et a été annulée. Consultez les journaux.",
+      "signing_key_not_found": "La clé de signature est introuvable ou illisible. Saisissez le chemin absolu d’un fichier de clé privée lisible.",
+      "signing_not_supported": "La signature SSH des commits nécessite Git 2.34 ou plus récent et ssh-keygen sur l’hôte Home Assistant.",
+      "signing_key_not_ignored": "La clé de signature se trouve dans le dépôt et pourrait être commitée. Excluez-la dans .gitignore (par exemple `.ssh/`) et assurez-vous qu’elle n’est pas suivie.",
+      "signing_test_failed": "Une signature de test avec cette clé a échoué. Utilisez une clé SSH privée sans phrase secrète et vérifiez ses permissions de fichier."
     },
     "abort": {
       "restore_preview_missing": "L’aperçu a expiré. Recommencez la restauration.",
@@ -347,6 +364,10 @@
     "large_git_garbage": {
       "title": "Le dépôt Git contient beaucoup de données résiduelles",
       "description": "Le répertoire Git de ce dépôt contient {garbage_size} Gio de fichiers temporaires restants d’opérations Git interrompues. Ils ne font pas partie de l’historique de votre configuration et occupent seulement de l’espace disque.\n\nExécutez l’action `git_ha_ppens.gc` ou activez **Nettoyage automatique de Git (garbage collection)** sous **Paramètres → Appareils et services → git-ha-ppens → Configurer**. Git ne supprime que les résidus de plus de deux semaines, car les fichiers plus récents peuvent encore appartenir à une opération Git en cours. Cette réparation disparaît dès qu’il reste moins de 1 Gio de données résiduelles."
+    },
+    "commit_signing_failed": {
+      "title": "Les commits ne peuvent pas être signés",
+      "description": "La signature des commits est activée, mais un commit n’a pas pu être signé. Lorsque la signature est active, git-ha-ppens ne crée jamais de commits non signés ; les modifications de configuration restent donc non commitées dans le répertoire de travail jusqu’à la correction du problème.\n\nErreur : `{error}`\n\n1. Vérifiez que la clé de signature existe au chemin configuré, qu’elle est lisible par Home Assistant et qu’elle n’a pas de phrase secrète.\n2. Corrigez la clé sous **Paramètres → Appareils et services → git-ha-ppens → Configurer → Signature des commits**, ou désactivez-y la signature.\n3. Cette réparation disparaîtra après le prochain commit signé avec succès."
     }
   },
   "services": {

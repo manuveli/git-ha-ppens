@@ -114,6 +114,7 @@
 - 🔍 **Best-effort secret warning** checks staged or modified configuration files when the integration loads
 - 🔔 Fires a `git_ha_ppens_secret_detected` event when potential secrets are found
 - ⚠️ Secret warnings do not block commits or pushes and are not a substitute for a carefully maintained `.gitignore`
+- ✍️ **Optional SSH commit signing** so GitHub or GitLab show commits as verified (off by default)
 
 ### ☁️ Remote Support
 - Push and pull from **GitHub**, **GitLab**, **Bitbucket**, or any git remote
@@ -264,7 +265,43 @@ History is never rewritten. Scheduled runs skip a cycle while another
 git-ha-ppens operation is active and never delay the status updates. The first
 run on a large repository can take several minutes and use noticeable CPU.
 
-> 💡 **Tip:** All settings can be changed later via **Settings → Devices & Services → git-ha-ppens → Configure**. The options menu provides **General Settings**, **Edit .gitignore**, and **Restore configuration**.
+### ✍️ Commit signing *(optional, Options menu only)*
+
+git-ha-ppens can sign every commit it creates with an SSH key, so that GitHub
+or GitLab show it as **Verified** and branch rules that require signed commits
+are met. Signing is **off by default**: existing and new installations behave
+exactly as before until you enable it.
+
+Requirements: Git 2.34 or newer and `ssh-keygen` on the Home Assistant host.
+
+1. Create a dedicated signing key **without a passphrase**. `.ssh/` is excluded
+   by the default `.gitignore`:
+   ```bash
+   ssh-keygen -t ed25519 -N "" -C "git-ha-ppens signing" -f /config/.ssh/git_signing
+   ```
+2. Add the content of `/config/.ssh/git_signing.pub` to your Git host as a
+   **signing key** (on GitHub: *Settings → SSH and GPG keys → New SSH key →
+   Key type: Signing Key*). An authentication key alone is not enough.
+3. Make sure the **Git email** in the git-ha-ppens settings is a verified email
+   address of that account; otherwise the host shows the signature as
+   unverified.
+4. Open **Settings → Devices & Services → git-ha-ppens → Configure → Commit
+   signing**, enable signing and enter the absolute path of the private key.
+   git-ha-ppens checks the Git version, `ssh-keygen`, that a key inside the
+   repository is ignored and not tracked, and signs a test message before it
+   saves the setting.
+
+Every commit git-ha-ppens creates is signed: automatic and manual commits,
+backup commits before a pull, merge commits from pulls and pushes, and restore
+commits. Commits pulled from the remote keep their original signatures.
+
+If a commit cannot be signed (for example because the key was moved),
+git-ha-ppens does **not** fall back to an unsigned commit. Your changes stay in
+the working tree, the `git_ha_ppens_error` event fires as usual and a repair
+explains the problem. It disappears after the next successfully signed commit.
+To stop signing, disable it in the same menu.
+
+> 💡 **Tip:** All settings can be changed later via **Settings → Devices & Services → git-ha-ppens → Configure**. The options menu provides **General Settings**, **Edit .gitignore**, **Restore configuration**, and **Commit signing**.
 
 ---
 

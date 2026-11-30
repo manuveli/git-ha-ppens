@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-11-30
+
+### Added
+- Optional SSH commit signing: a new "Commit signing" options step signs every commit git-ha-ppens creates (including backup, merge and restore commits) so Git hosts can show them as verified. Disabled by default; existing installations are unaffected ([#85](https://github.com/manuveli/git-ha-ppens/issues/85))
+- Repair that explains why commits cannot be signed; while signing is enabled, git-ha-ppens never falls back to unsigned commits ([#85](https://github.com/manuveli/git-ha-ppens/issues/85))
+
 ## [1.5.3] - 2026-11-25
 
 ### Added
@@ -300,7 +306,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Default `.gitignore` entries for common HA files
 - Automated release workflow for HACS
 
-[Unreleased]: https://github.com/manuveli/git-ha-ppens/compare/v1.5.3...HEAD
+[Unreleased]: https://github.com/manuveli/git-ha-ppens/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/manuveli/git-ha-ppens/compare/v1.5.3...v1.6.0
 [1.5.3]: https://github.com/manuveli/git-ha-ppens/compare/v1.5.2...v1.5.3
 [1.5.2]: https://github.com/manuveli/git-ha-ppens/compare/v1.5.1...v1.5.2
 [1.5.1]: https://github.com/manuveli/git-ha-ppens/compare/v1.5.0...v1.5.1

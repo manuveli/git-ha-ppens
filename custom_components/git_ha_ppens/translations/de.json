@@ -81,7 +81,8 @@
         "menu_options": {
           "general": "Allgemeine Einstellungen",
           "gitignore": ".gitignore bearbeiten",
-          "restore": "Konfiguration wiederherstellen"
+          "restore": "Konfiguration wiederherstellen",
+          "signing": "Commit-Signierung"
         }
       },
       "restore": {
@@ -174,6 +175,18 @@
         "data_description": {
           "gitignore_content": "Vollständiger Inhalt der .gitignore-Datei. Standard-Gitignore-Syntax: ein Pfad pro Zeile, Zeilen beginnend mit # sind Kommentare."
         }
+      },
+      "signing": {
+        "title": "Commit-Signierung",
+        "description": "Signiert optional jeden von git-ha-ppens erstellten Commit mit einem SSH-Schlüssel, damit GitHub oder GitLab ihn als verifiziert anzeigen. Die Signierung ist standardmäßig aus; es ändert sich nichts, solange du sie hier nicht einschaltest.\n\n- Verwende einen eigenen Schlüssel ohne Passphrase, zum Beispiel erstellt mit `ssh-keygen -t ed25519 -N \"\" -f /config/.ssh/git_signing`.\n- Hinterlege den öffentlichen Schlüssel bei deinem Git-Host als **Signing Key** (nicht nur als Authentifizierungsschlüssel).\n- Die Git-E-Mail muss zu einer verifizierten E-Mail-Adresse dieses Kontos passen.\n\nSolange die Signierung aktiv ist, wird ein Commit, der nicht signiert werden kann, nicht erstellt. Deine Änderungen bleiben im Arbeitsverzeichnis erhalten, und eine Reparatur erklärt das Problem.",
+        "data": {
+          "commit_signing": "Commits mit einem SSH-Schlüssel signieren",
+          "signing_key_path": "Pfad zum SSH-Signierschlüssel"
+        },
+        "data_description": {
+          "commit_signing": "Erfordert Git 2.34 oder neuer und ssh-keygen auf dem Home-Assistant-Host.",
+          "signing_key_path": "Absoluter Pfad zum privaten Schlüssel. Ein Schlüssel im Repository muss per .gitignore ausgeschlossen sein."
+        }
       }
     },
     "error": {
@@ -191,7 +204,11 @@
       "stale_restore_preview": "Die Repository-Historie hat sich seit der Vorschau geändert. Wähle das Ziel erneut aus und prüfe die aktualisierten Änderungen.",
       "confirm_restore": "Du musst die Wiederherstellung ausdrücklich bestätigen.",
       "restore_validation_failed": "Die historische Konfiguration hat die Prüfung nicht bestanden. Alle Wiederherstellungsänderungen wurden zurückgerollt.",
-      "restore_failed": "Die Wiederherstellung ist fehlgeschlagen und wurde zurückgerollt. Prüfe die Home-Assistant-Protokolle."
+      "restore_failed": "Die Wiederherstellung ist fehlgeschlagen und wurde zurückgerollt. Prüfe die Home-Assistant-Protokolle.",
+      "signing_key_not_found": "Der Signierschlüssel wurde nicht gefunden oder ist nicht lesbar. Gib den absoluten Pfad zu einer lesbaren privaten Schlüsseldatei an.",
+      "signing_not_supported": "SSH-Commit-Signierung erfordert Git 2.34 oder neuer und ssh-keygen auf dem Home-Assistant-Host.",
+      "signing_key_not_ignored": "Der Signierschlüssel liegt im Repository und könnte committet werden. Schließe ihn per .gitignore aus (zum Beispiel `.ssh/`) und stelle sicher, dass er nicht getrackt ist.",
+      "signing_test_failed": "Eine Testsignatur mit diesem Schlüssel ist fehlgeschlagen. Verwende einen privaten SSH-Schlüssel ohne Passphrase und prüfe seine Dateiberechtigungen."
     },
     "abort": {
       "restore_preview_missing": "Die Vorschau ist abgelaufen. Starte die Wiederherstellung erneut.",
@@ -364,6 +381,10 @@
     "large_git_garbage": {
       "title": "Git-Repository enthält viele übrig gebliebene Daten",
       "description": "Das Git-Verzeichnis dieses Repositorys enthält {garbage_size} GiB übrig gebliebene temporäre Dateien abgebrochener Git-Vorgänge. Sie gehören nicht zur Historie deiner Konfiguration und belegen nur Speicherplatz.\n\nFühre die Aktion `git_ha_ppens.gc` aus oder aktiviere die **Automatische Git-Garbage-Collection** unter **Einstellungen → Geräte & Dienste → git-ha-ppens → Konfigurieren**. Git entfernt nur Reste, die älter als zwei Wochen sind, weil neuere Dateien noch zu einem laufenden Git-Vorgang gehören können. Dieser Hinweis verschwindet, sobald weniger als 1 GiB übrig gebliebene Daten vorhanden sind."
+    },
+    "commit_signing_failed": {
+      "title": "Commits können nicht signiert werden",
+      "description": "Die Commit-Signierung ist aktiv, aber ein Commit konnte nicht signiert werden. Bei aktiver Signierung erstellt git-ha-ppens nie unsignierte Commits; Konfigurationsänderungen bleiben daher uncommittet im Arbeitsverzeichnis, bis das Problem behoben ist.\n\nFehler: `{error}`\n\n1. Prüfe, ob der Signierschlüssel unter dem konfigurierten Pfad existiert, für Home Assistant lesbar ist und keine Passphrase hat.\n2. Korrigiere den Schlüssel unter **Einstellungen → Geräte & Dienste → git-ha-ppens → Konfigurieren → Commit-Signierung** oder schalte die Signierung dort aus.\n3. Dieser Hinweis verschwindet nach dem nächsten erfolgreich signierten Commit."
     }
   },
   "services": {

@@ -37,6 +37,8 @@ CONF_PRE_DEPLOY_CHECK: Final = "pre_deploy_check"
 CONF_RESTORE_TARGET: Final = "restore_target"
 CONF_RESTORE_CONFIRM: Final = "restore_confirm"
 CONF_RESTORE_PUSH: Final = "restore_push"
+CONF_COMMIT_SIGNING: Final = "commit_signing"
+CONF_SIGNING_KEY_PATH: Final = "signing_key_path"
 
 # Authentication methods
 AUTH_NONE: Final = "none"
@@ -74,6 +76,10 @@ DEFAULT_AUTO_GC: Final = False
 DEFAULT_AUTO_GC_INTERVAL_DAYS: Final = 7  # days
 AUTO_GC_INTERVAL_MIN_DAYS: Final = 1
 AUTO_GC_INTERVAL_MAX_DAYS: Final = 30
+# Commit signing is strictly opt-in: existing entries have no key and stay off.
+DEFAULT_COMMIT_SIGNING: Final = False
+# "gpg.format=ssh" was added in Git 2.34.
+SSH_SIGNING_MIN_GIT_VERSION: Final = (2, 34)
 DEFAULT_BRANCH: Final = "main"
 DEFAULT_TOKEN_AUTH_USERNAME: Final = "oauth2"
 DEFAULT_AI_DIFF_MAX_CHARS: Final = 8000
@@ -114,6 +120,7 @@ REPAIR_REMOTE_AUTHENTICATION: Final = "remote_authentication_failed"
 REPAIR_REMOTE_AUTHENTICATION_TOKEN: Final = "remote_authentication_failed_token"
 REPAIR_PUSH_REJECTED: Final = "push_rejected"
 REPAIR_LARGE_GIT_GARBAGE: Final = "large_git_garbage"
+REPAIR_COMMIT_SIGNING_FAILED: Final = "commit_signing_failed"
 
 # Reasons why a remote rejected a push. Each reason has its own repair
 # translation: f"{REPAIR_PUSH_REJECTED}_{reason}".
@@ -147,6 +154,11 @@ def push_rejected_issue_id(entry_id: str) -> str:
 def large_git_garbage_issue_id(entry_id: str) -> str:
     """Return the entry-specific issue ID for large leftover Git data."""
     return f"{REPAIR_LARGE_GIT_GARBAGE}_{entry_id}"
+
+
+def commit_signing_failed_issue_id(entry_id: str) -> str:
+    """Return the entry-specific issue ID for a failed commit signature."""
+    return f"{REPAIR_COMMIT_SIGNING_FAILED}_{entry_id}"
 
 
 def is_local_network_host(host: str) -> bool:

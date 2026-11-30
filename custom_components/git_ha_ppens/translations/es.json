@@ -81,7 +81,8 @@
         "menu_options": {
           "general": "Configuración general",
           "gitignore": "Editar .gitignore",
-          "restore": "Restaurar configuración"
+          "restore": "Restaurar configuración",
+          "signing": "Firma de commits"
         }
       },
       "restore": {
@@ -157,6 +158,18 @@
         "data_description": {
           "gitignore_content": "Contenido completo del archivo .gitignore. Sintaxis gitignore estándar: un patrón por línea, las líneas que comienzan con # son comentarios."
         }
+      },
+      "signing": {
+        "title": "Firma de commits",
+        "description": "Firma opcionalmente cada commit creado por git-ha-ppens con una clave SSH para que GitHub o GitLab lo muestren como verificado. La firma está desactivada por defecto; no cambia nada a menos que la actives aquí.\n\n- Usa una clave dedicada sin frase de contraseña, por ejemplo creada con `ssh-keygen -t ed25519 -N \"\" -f /config/.ssh/git_signing`.\n- Añade su clave pública a tu servidor Git como **clave de firma** (no solo como clave de autenticación).\n- El correo de Git debe coincidir con una dirección de correo verificada de esa cuenta.\n\nMientras la firma esté activada, no se crea ningún commit que no se pueda firmar. Tus cambios permanecen en el directorio de trabajo y una reparación explica el problema.",
+        "data": {
+          "commit_signing": "Firmar commits con una clave SSH",
+          "signing_key_path": "Ruta de la clave de firma SSH"
+        },
+        "data_description": {
+          "commit_signing": "Requiere Git 2.34 o posterior y ssh-keygen en el host de Home Assistant.",
+          "signing_key_path": "Ruta absoluta a la clave privada. Una clave dentro del repositorio debe estar excluida en .gitignore."
+        }
       }
     },
     "error": {
@@ -174,7 +187,11 @@
       "stale_restore_preview": "El historial cambió después de la vista previa. Selecciona de nuevo el objetivo.",
       "confirm_restore": "Debes confirmar explícitamente la restauración.",
       "restore_validation_failed": "La configuración histórica no superó la validación y se revirtieron todos los cambios.",
-      "restore_failed": "La restauración falló y se revirtió. Revisa los registros."
+      "restore_failed": "La restauración falló y se revirtió. Revisa los registros.",
+      "signing_key_not_found": "No se encontró la clave de firma o no se puede leer. Introduce la ruta absoluta a un archivo de clave privada legible.",
+      "signing_not_supported": "La firma de commits con SSH requiere Git 2.34 o posterior y ssh-keygen en el host de Home Assistant.",
+      "signing_key_not_ignored": "La clave de firma está dentro del repositorio y podría incluirse en un commit. Exclúyela en .gitignore (por ejemplo `.ssh/`) y asegúrate de que no esté rastreada.",
+      "signing_test_failed": "Falló una firma de prueba con esta clave. Usa una clave SSH privada sin frase de contraseña y comprueba sus permisos de archivo."
     },
     "abort": {
       "restore_preview_missing": "La vista previa caducó. Inicia de nuevo el proceso.",
@@ -347,6 +364,10 @@
     "large_git_garbage": {
       "title": "El repositorio Git contiene muchos datos sobrantes",
       "description": "El directorio Git de este repositorio contiene {garbage_size} GiB de archivos temporales sobrantes de operaciones de Git interrumpidas. No forman parte del historial de tu configuración y solo ocupan espacio en disco.\n\nEjecuta la acción `git_ha_ppens.gc` o activa **Recolección automática de basura de Git** en **Ajustes → Dispositivos y servicios → git-ha-ppens → Configurar**. Git solo elimina restos con más de dos semanas de antigüedad, porque los archivos más recientes aún pueden pertenecer a una operación de Git en curso. Esta reparación desaparece cuando quedan menos de 1 GiB de datos sobrantes."
+    },
+    "commit_signing_failed": {
+      "title": "No se pueden firmar los commits",
+      "description": "La firma de commits está activada, pero no se pudo firmar un commit. Con la firma activada, git-ha-ppens nunca crea commits sin firmar, por lo que los cambios de configuración permanecen sin confirmar en el directorio de trabajo hasta que se solucione.\n\nError: `{error}`\n\n1. Comprueba que la clave de firma exista en la ruta configurada, que Home Assistant pueda leerla y que no tenga frase de contraseña.\n2. Corrige la clave en **Ajustes → Dispositivos y servicios → git-ha-ppens → Configurar → Firma de commits** o desactiva allí la firma.\n3. Esta reparación desaparecerá tras el siguiente commit firmado correctamente."
     }
   },
   "services": {
