@@ -1097,7 +1097,18 @@ class SopsManager:
         # are silently treated as YAML/JSON on decrypt and come back mangled
         # (see decrypt_file()).
         content_type = self._sops_content_type(plain_relative_path)
-        args = ["--encrypt", "--input-type", content_type]
+        # The output type must be explicit too, or SOPS writes e.g. a dotenv
+        # envelope for .env that decrypt_file() cannot read. JSON, which is
+        # also valid YAML, marks sidecars named after the full plain name; see
+        # _matching_plain_path().
+        envelope_type = (
+            "yaml" if plain_relative_path.endswith((".yaml", ".yml")) else "json"
+        )
+        args = [
+            "--encrypt",
+            "--input-type", content_type,
+            "--output-type", envelope_type,
+        ]
         # If .sops.yaml exists in repo, do NOT pass --age so SOPS uses the creation_rules
         # in .sops.yaml (enabling multi-recipient & team sharing).
         # Only pass --age as a fallback if .sops.yaml is absent.
@@ -1406,9 +1417,9 @@ class SopsManager:
         without context guesses wrong for extensions it does not know, which
         would decrypt a secret to an unexpected filename that no ignore rule
         covers. The pattern tells which original name is intended. If it
-        matches both, the envelope decides: SOPS writes JSON for content that
-        is neither YAML nor JSON, which was encrypted from the name without
-        the added extension.
+        matches both, the envelope decides: encrypt_file() writes JSON unless
+        the plain name ends in .yaml or .yml, so a JSON envelope in a .yaml
+        sidecar stands for the name without the added extension.
         """
         lower = enc_rel.lower()
         regex = _glob_to_regex(pattern)
