@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import stat
 import time
 from typing import Final, Mapping, Sequence
 
@@ -337,6 +338,8 @@ class SopsManager:
         self._load_cached_hashes()
         # Hash cache entries as they were at the last backup, for rollback
         self._backup_hashes: dict[str, str | None] = {}
+        # Keeps encryption from running with the old recipient during a rotation
+        self._encryption_lock = asyncio.Lock()
 
         # If recipient is missing but secret key is present, auto-derive recipient
         if not self._age_recipient and self._age_key:
@@ -594,6 +597,299 @@ class SopsManager:
         )
         return True
 
+    async def rotate_recipient(self, new_key: str, new_recipient: str) -> list[str]:
+        """Replace the instance's age key and revoke the old recipient.
+
+        The recipient of the current key is replaced in every creation rule of
+        .sops.yaml and all sidecars of configured secrets are encrypted again.
+        Local plaintext files are the source and are never overwritten; a
+        missing one is first decrypted with the current key. The instance
+        switches to the new key only after every sidecar was verified. On
+        failure .sops.yaml and the sidecars are restored.
+
+        Returns the re-encrypted sidecar paths.
+
+        Raises:
+            SopsConfigError: If the new credentials, .sops.yaml or a sidecar
+                do not allow a complete rotation.
+            SopsError: If decryption, encryption or writing fails.
+        """
+        new_key = new_key.strip()
+        new_recipient = new_recipient.strip()
+        async with self._encryption_lock:
+            if age_secret_to_recipient(new_key) != new_recipient:
+                raise SopsConfigError("The new age recipient does not match the new key.")
+            if not self._age_key:
+                raise SopsConfigError("Cannot rotate: no current age key is configured.")
+            old_recipient = age_secret_to_recipient(self._age_key)
+            if old_recipient == new_recipient:
+                raise SopsConfigError("The new age key is the same as the current one.")
+
+            sidecars = await asyncio.to_thread(self._find_sidecars_to_rotate)
+            config_path = self._repo_path / ".sops.yaml"
+            if config_path.is_symlink():
+                raise SopsConfigError("Cannot rotate: .sops.yaml is a symlink.")
+            new_config: str | None = None
+            if config_path.is_file():
+                new_config = self._replace_config_recipient(
+                    config_path.read_text(encoding="utf-8"),
+                    old_recipient,
+                    new_recipient,
+                )
+            elif sidecars:
+                raise SopsConfigError("Cannot rotate: .sops.yaml is missing.")
+
+            originals = self._snapshot_files(
+                [*sidecars, *([".sops.yaml"] if config_path.is_file() else [])]
+            )
+            previous_hashes = dict(self._plain_hashes)
+            created: dict[str, bytes] = {}
+            new_hashes: dict[str, str] = {}
+            try:
+                for enc_rel, plain_rel in sidecars.items():
+                    plain_file = self._repo_path / plain_rel
+                    if not plain_file.exists():
+                        await self.decrypt_file(enc_rel, plain_rel)
+                        created[plain_rel] = plain_file.read_bytes()
+
+                if new_config is not None:
+                    self._write_with_mode(
+                        config_path,
+                        new_config.encode("utf-8"),
+                        originals[".sops.yaml"][1].st_mode,
+                    )
+
+                for enc_rel, plain_rel in sidecars.items():
+                    content = (self._repo_path / plain_rel).read_bytes()
+                    await self._write_sidecar(plain_rel, self._repo_path / enc_rel)
+                    self._check_sidecar_recipients(enc_rel, old_recipient, new_recipient)
+                    new_hashes[plain_rel] = hashlib.sha256(content).hexdigest()
+            except BaseException as err:
+                self._undo_rotation(originals, created, previous_hashes, err)
+                if isinstance(err, OSError):
+                    raise SopsError(f"Key rotation failed: {err}") from err
+                raise
+
+            self._age_key = new_key
+            self._age_recipient = new_recipient
+            self._plain_hashes.update(new_hashes)
+            self._save_cached_hashes()
+            _LOGGER.info("Rotated the age key; re-encrypted %s", list(sidecars))
+            return list(sidecars)
+
+    def _find_sidecars_to_rotate(self) -> dict[str, str]:
+        """Map every sidecar of a configured secret to its plain path.
+
+        A sidecar belongs to the configured secrets if a pattern matches its
+        encrypted name or one of the plain names it can stand for.
+
+        Raises:
+            SopsConfigError: If a sidecar or its plaintext is reached through
+                a symlink, or a plain secret is an unsupported symlink.
+        """
+        found: dict[str, str] = {}
+
+        def _sidecars_matching(pattern: str) -> list[str]:
+            return [
+                path.relative_to(self._repo_path).as_posix()
+                for path in self._safe_glob(
+                    self._repo_path, pattern, include_outside=True
+                )
+                if path.is_file()
+            ]
+
+        for suffix in (".enc.yaml", ".enc.yml", ".enc.json"):
+            for enc_rel in _sidecars_matching(f"**/*{suffix}"):
+                base = enc_rel[: -len(suffix)]
+                for plain_rel in (base + suffix[len(".enc") :], base):
+                    if (
+                        self.get_encrypted_relative_path(plain_rel) == enc_rel
+                        and self.is_plain_secret_path(plain_rel)
+                    ):
+                        found[enc_rel] = plain_rel
+                        break
+
+        for pattern in self._secrets_files:
+            for enc_rel in _sidecars_matching(self.get_encrypted_relative_path(pattern)):
+                if not enc_rel.startswith((".git", ".storage")):
+                    found[enc_rel] = self._plain_path_for_pattern(enc_rel, pattern)
+
+        # An existing plaintext settles which name a sidecar stands for
+        for plain_rel in self.resolve_plain_secret_files():
+            enc_rel = self.get_encrypted_relative_path(plain_rel)
+            if (self._repo_path / enc_rel).is_file():
+                found[enc_rel] = plain_rel
+
+        linked = sorted(
+            enc_rel
+            for enc_rel, plain_rel in found.items()
+            if self._is_reached_through_symlink(enc_rel)
+            or self._is_reached_through_symlink(plain_rel)
+        )
+        if linked:
+            raise SopsConfigError(
+                "Cannot rotate: these encrypted files or their plaintexts are "
+                f"reached through a symlink: {', '.join(linked)}"
+            )
+        return dict(sorted(found.items()))
+
+    @staticmethod
+    def _replace_config_recipient(
+        content: str, old_recipient: str, new_recipient: str
+    ) -> str | None:
+        """Return .sops.yaml content with the old recipient replaced.
+
+        Returns None if no creation rule lists the old recipient.
+
+        Raises:
+            SopsConfigError: If the structure is not recognised or the old
+                recipient would remain.
+        """
+        try:
+            parsed = yaml.safe_load(content)
+        except yaml.YAMLError as err:
+            raise SopsConfigError(f"Cannot rotate: .sops.yaml is not valid YAML: {err}") from err
+
+        rules = parsed.get("creation_rules") if isinstance(parsed, dict) else None
+        if not (
+            isinstance(rules, list)
+            and rules
+            and all(isinstance(rule, dict) for rule in rules)
+        ):
+            raise SopsConfigError("Cannot rotate: .sops.yaml has no recognisable creation_rules.")
+
+        updated_rules: list[dict] = []
+        for rule in rules:
+            age = rule.get("age")
+            if isinstance(age, str):
+                entries = [entry.strip() for entry in age.split(",") if entry.strip()]
+            elif age is None:
+                entries = []
+            elif isinstance(age, list) and all(isinstance(entry, str) for entry in age):
+                entries = [entry.strip() for entry in age]
+            else:
+                raise SopsConfigError("Cannot rotate: unrecognised 'age' value in .sops.yaml.")
+
+            if old_recipient in entries:
+                replaced = list(
+                    dict.fromkeys(
+                        new_recipient if entry == old_recipient else entry
+                        for entry in entries
+                    )
+                )
+                rule = {**rule, "age": ",".join(replaced) if isinstance(age, str) else replaced}
+            updated_rules.append(rule)
+
+        updated = yaml.safe_dump({**parsed, "creation_rules": updated_rules}, sort_keys=False)
+        if old_recipient in updated:
+            raise SopsConfigError(
+                "Cannot rotate: .sops.yaml lists the old recipient outside the "
+                "'age' entries of its creation rules. Replace it manually."
+            )
+        return updated if updated_rules != rules else None
+
+    def _check_sidecar_recipients(
+        self, enc_relative_path: str, old_recipient: str, new_recipient: str
+    ) -> None:
+        """Verify a sidecar's metadata names the new and not the old recipient.
+
+        Raises:
+            SopsConfigError: If the recipients are not as expected.
+        """
+        text = (self._repo_path / enc_relative_path).read_text(encoding="utf-8")
+        try:
+            # SOPS may write a JSON envelope into a .yaml file, indented with tabs
+            try:
+                document = json.loads(text)
+            except json.JSONDecodeError:
+                document = yaml.safe_load(text)
+            metadata = document["sops"]
+        except (yaml.YAMLError, KeyError, TypeError) as err:
+            raise SopsConfigError(
+                f"Cannot read the SOPS metadata of '{enc_relative_path}'."
+            ) from err
+
+        recipients: set[str] = set()
+        pending = [metadata]
+        while pending:
+            node = pending.pop()
+            if isinstance(node, dict):
+                if isinstance(node.get("recipient"), str):
+                    recipients.add(node["recipient"])
+                pending.extend(node.values())
+            elif isinstance(node, list):
+                pending.extend(node)
+
+        if old_recipient in recipients or new_recipient not in recipients:
+            raise SopsConfigError(
+                f"'{enc_relative_path}' was not re-encrypted for the new recipient "
+                "in place of the old one. Check the creation rules in .sops.yaml."
+            )
+
+    def _snapshot_files(
+        self, relative_paths: Sequence[str]
+    ) -> dict[str, tuple[bytes, os.stat_result]]:
+        """Read the content and metadata of files that a rotation will change."""
+        snapshot: dict[str, tuple[bytes, os.stat_result]] = {}
+        for rel in relative_paths:
+            path = self._repo_path / rel
+            try:
+                snapshot[rel] = (path.read_bytes(), path.stat())
+            except OSError as err:
+                raise SopsError(f"Could not read '{rel}': {err}") from err
+        return snapshot
+
+    def _write_with_mode(self, target: Path, content: bytes, mode: int) -> None:
+        """Atomically replace ``target`` and give it the permissions of ``mode``."""
+        self._replace_with_private_file(target, content)
+        target.chmod(stat.S_IMODE(mode))
+
+    def _undo_rotation(
+        self,
+        originals: Mapping[str, tuple[bytes, os.stat_result]],
+        created: Mapping[str, bytes],
+        previous_hashes: dict[str, str],
+        cause: BaseException,
+    ) -> None:
+        """Put the repository back as it was before a failed rotation.
+
+        Plaintexts created by the rotation are removed again unless they were
+        edited meanwhile. Restored files keep their modification time, which
+        encrypt_file() may compare with the plaintext's.
+
+        Raises:
+            SopsError: After all files were tried, naming every file that
+                could not be restored.
+        """
+        failures: list[str] = []
+        for rel, (content, info) in originals.items():
+            path = self._repo_path / rel
+            try:
+                if path.is_file() and path.read_bytes() == content:
+                    continue
+                self._write_with_mode(path, content, info.st_mode)
+                os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+            except (OSError, SopsError) as err:
+                failures.append(f"'{rel}' ({err})")
+
+        for rel, content in created.items():
+            path = self._repo_path / rel
+            try:
+                if path.is_file() and path.read_bytes() == content:
+                    path.unlink()
+            except OSError as err:
+                failures.append(f"'{rel}' ({err})")
+
+        self._plain_hashes = previous_hashes
+        self._save_cached_hashes()
+        if failures:
+            message = (
+                f"Key rotation failed ({self._redact_output(str(cause))}) and these "
+                f"files could not be restored: {'; '.join(failures)}"
+            )
+            _LOGGER.error(message)
+            raise SopsError(message) from cause
+
     def _get_hash_cache_path(self) -> Path:
         """Return the path to the persistent hash cache file."""
         return self._storage_dir / "git_ha_ppens_sops_hashes.json"
@@ -791,6 +1087,18 @@ class SopsManager:
 
         Returns True if the encrypted file was created or updated, False if skipped.
         """
+        async with self._encryption_lock:
+            return await self._encrypt_if_changed(
+                plain_relative_path, enc_relative_path, force
+            )
+
+    async def _encrypt_if_changed(
+        self,
+        plain_relative_path: str,
+        enc_relative_path: str | None,
+        force: bool,
+    ) -> bool:
+        """Do the work of encrypt_file(); the encryption lock must be held."""
         plain_file = self._repo_path / plain_relative_path
         if not plain_file.is_file():
             return False
@@ -824,12 +1132,25 @@ class SopsManager:
                 except OSError:
                     pass
 
-        temp_enc = self._temp_path(enc_file.name)
-
         # Ensure .sops.yaml exists if recipient is known
         if self._age_recipient:
             await self.ensure_sops_config(self._age_recipient)
 
+        await self._write_sidecar(plain_relative_path, enc_file)
+        self._plain_hashes[plain_relative_path] = current_hash
+        self._save_cached_hashes()
+        _LOGGER.info("Encrypted %s -> %s", plain_relative_path, target_rel)
+        return True
+
+    async def _write_sidecar(self, plain_relative_path: str, enc_file: Path) -> None:
+        """Encrypt a plain secret and atomically replace its sidecar.
+
+        Raises:
+            SopsEncryptionError: If SOPS fails or the sidecar cannot be replaced.
+            SopsConfigError: If neither .sops.yaml nor a recipient exists.
+        """
+        plain_file = self._repo_path / plain_relative_path
+        temp_enc = self._temp_path(enc_file.name)
         bin_path = await self.get_binary_path()
         enc_file.parent.mkdir(parents=True, exist_ok=True)
 
@@ -861,19 +1182,13 @@ class SopsManager:
 
             # Atomically replace destination
             temp_enc.replace(enc_file)
-            self._plain_hashes[plain_relative_path] = current_hash
-            self._save_cached_hashes()
-            _LOGGER.info("Encrypted %s -> %s", plain_relative_path, target_rel)
-            return True
         except Exception as err:
-            if temp_enc.exists():
-                try:
-                    temp_enc.unlink()
-                except OSError:
-                    pass
             raise SopsEncryptionError(
                 f"Failed to encrypt '{plain_relative_path}': {self._redact_output(str(err))}"
             ) from err
+        finally:
+            with contextlib.suppress(OSError):
+                temp_enc.unlink(missing_ok=True)
 
     async def decrypt_file(
         self,
@@ -999,13 +1314,17 @@ class SopsManager:
             ) from err
 
     @staticmethod
-    def _safe_glob(root: Path, pat: str) -> list[Path]:
+    def _safe_glob(
+        root: Path, pat: str, include_outside: bool = False
+    ) -> list[Path]:
         """Glob paths case-insensitively with backward-compatible fallback.
 
         Rejects any pattern containing a '..' path segment and drops any
         glob result that resolves outside ``root``, so a malicious or
         misconfigured pattern (e.g. from the encrypt/decrypt service call)
-        cannot read or write files outside the repository.
+        cannot read or write files outside the repository. ``include_outside``
+        keeps such results, for callers that must report them without
+        accessing them.
         """
         cleaned = pat.lstrip("/")
         if any(part == ".." for part in cleaned.split("/")):
@@ -1025,6 +1344,9 @@ class SopsManager:
                 for p in root.rglob("*")
                 if regex.match(p.relative_to(root).as_posix())
             ]
+
+        if include_outside:
+            return results
 
         root_resolved = root.resolve()
         safe_results = []
