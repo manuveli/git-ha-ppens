@@ -39,6 +39,11 @@ CONF_RESTORE_CONFIRM: Final = "restore_confirm"
 CONF_RESTORE_PUSH: Final = "restore_push"
 CONF_COMMIT_SIGNING: Final = "commit_signing"
 CONF_SIGNING_KEY_PATH: Final = "signing_key_path"
+CONF_SOPS_ENABLED: Final = "sops_enabled"
+CONF_SOPS_AGE_KEY: Final = "sops_age_key"
+CONF_SOPS_AGE_RECIPIENT: Final = "sops_age_recipient"
+CONF_SOPS_BINARY_PATH: Final = "sops_binary_path"
+CONF_SOPS_SECRETS_FILES: Final = "sops_secrets_files"
 
 # Authentication methods
 AUTH_NONE: Final = "none"
@@ -93,6 +98,15 @@ RESTORE_HISTORY_LIMIT: Final = 20
 RESTORE_PREVIEW_COMMIT_LIMIT: Final = 20
 RESTORE_PREVIEW_FILE_LIMIT: Final = 50
 GITIGNORE_MIGRATION_VERSION: Final = 1
+# SopsManager matches these case-insensitively, so one entry per pattern also
+# covers e.g. "GCP_CREDS.json".
+DEFAULT_SOPS_SECRETS_FILES: Final = (
+    "secrets.yaml",
+    "**/secrets.yaml",
+    "*gcp*.json",
+    "*service_account*.json",
+)
+SOPS_ENC_EXTENSION: Final = ".enc.yaml"
 
 # Persistent runtime storage
 STORAGE_VERSION: Final = 1
