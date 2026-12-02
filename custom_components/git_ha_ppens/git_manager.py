@@ -1412,6 +1412,162 @@ class GitManager:
             "rule that re-includes them."
         )
 
+    async def _commit_protected_secrets(self) -> bool:
+        """Encrypt local secret edits and commit them before a merge.
+
+        Decrypting the merged sidecars would otherwise overwrite a plaintext
+        edit that no commit holds yet. Only sidecars, .sops.yaml and
+        .gitignore are committed; other changes stay as they are.
+
+        Returns:
+            True if a commit was created.
+
+        Raises:
+            TrackedPlaintextSecretError: If a plaintext secret is tracked.
+            SecretsError: If SOPS fails or a plaintext secret would be staged.
+        """
+        await self._protect_sops_plaintext_secrets()
+        try:
+            pairs = await asyncio.to_thread(
+                self._sops_manager.resolve_encrypted_secret_files
+            )
+        except (SopsError, OSError) as err:
+            raise SecretsError(f"Could not find encrypted secrets: {err}") from err
+
+        candidates = {enc_rel for enc_rel, _ in pairs} | {".sops.yaml", ".gitignore"}
+        literal = {"GIT_LITERAL_PATHSPECS": "1"}
+        status = await self._run_git(
+            "status", "--porcelain", "-z", "--untracked-files=all",
+            "--", *sorted(candidates),
+            extra_env=literal,
+        )
+        changed = sorted(
+            {entry[3:] for entry in status.split("\x00")} & candidates
+        )
+        if not changed:
+            return False
+
+        await self._run_git("add", "-A", "--", *changed, extra_env=literal)
+        await self._assert_no_plain_secrets_staged()
+        await self._run_git(
+            "commit", "-m", "Auto: encrypt secrets before merging remote changes",
+            "--", *changed,
+            extra_env=literal,
+        )
+        return True
+
+    async def _backup_plain_secrets(self) -> dict[str, bytes | None] | None:
+        """Snapshot the plaintext secrets before a merge; None without SOPS.
+
+        Raises:
+            SecretsError: If a file cannot be backed up safely.
+        """
+        if self._sops_manager is None:
+            return None
+        try:
+            return await asyncio.to_thread(self._sops_manager.backup_plain_secrets)
+        except (SopsError, OSError) as err:
+            raise SecretsError(
+                f"Could not back up secrets before merging: {err}"
+            ) from err
+
+    def _plain_secrets_changed_since(
+        self, backup: dict[str, bytes | None]
+    ) -> dict[str, bytes | None]:
+        """Return the backup entries whose file no longer has that content."""
+        changed: dict[str, bytes | None] = {}
+        for plain_rel, content in backup.items():
+            try:
+                current = (Path(self._repo_path) / plain_rel).read_bytes()
+            except (FileNotFoundError, NotADirectoryError):
+                current = None
+            except OSError:
+                changed[plain_rel] = content
+                continue
+            if current != content:
+                changed[plain_rel] = content
+        return changed
+
+    async def _apply_merged_secrets(self, backup: dict[str, bytes | None]) -> None:
+        """Decrypt the merged sidecars without losing local plaintext.
+
+        A merge deletes a plaintext secret that the remote stopped tracking
+        and overwrites one that the remote tracks again. After every sidecar
+        is decrypted, any other backed-up file the merge changed gets its
+        local content back.
+
+        The plaintext targets of sidecars the merge added are recorded in
+        ``backup`` as absent, so a rollback removes them again.
+
+        Raises:
+            SecretsError: If decryption or the restore fails.
+        """
+        try:
+            for _, plain_rel in await asyncio.to_thread(
+                self._sops_manager.resolve_encrypted_secret_files
+            ):
+                backup.setdefault(plain_rel, None)
+            decrypted = set(await self._sops_manager.sync_encrypted_to_secrets())
+            changed = {
+                plain_rel: content
+                for plain_rel, content in (
+                    await asyncio.to_thread(self._plain_secrets_changed_since, backup)
+                ).items()
+                if plain_rel not in decrypted
+            }
+            if changed:
+                _LOGGER.warning(
+                    "The merge changed plaintext secret file(s) without a "
+                    "sidecar; restoring their local content: %s",
+                    ", ".join(changed),
+                )
+                await asyncio.to_thread(
+                    self._sops_manager.restore_plain_secrets_backup, changed
+                )
+        except (SopsError, OSError) as err:
+            raise SecretsError(
+                f"Could not decrypt secrets after merging: {err}"
+            ) from err
+
+    async def _roll_back_merged_secrets(
+        self,
+        head: str,
+        backup: dict[str, bytes | None],
+        *,
+        reset: bool,
+    ) -> None:
+        """Undo a merge, then put back the plaintext secrets from before it.
+
+        Git goes first because resetting can delete or overwrite plaintext
+        files. Failures are logged and never replace the error that caused
+        the rollback.
+
+        Args:
+            head: HEAD before the merge.
+            backup: Plaintext snapshot taken before the merge.
+            reset: Reset to ``head`` even if HEAD looks unchanged.
+        """
+        try:
+            if await self._run_git(
+                "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False
+            ):
+                await self._run_git("merge", "--abort", check=False)
+            if head and (reset or await self.get_head_sha() != head):
+                await self.reset_hard(head)
+        except GitError as err:
+            _LOGGER.error("Could not roll back the merge to %s: %s", head[:8], err)
+        try:
+            await asyncio.to_thread(
+                self._sops_manager.restore_plain_secrets_backup, backup
+            )
+        except SopsError as err:
+            _LOGGER.error(
+                "Could not restore plaintext secret files after a failed "
+                "merge. Their previous content may be lost; restore them "
+                "from a backup: %s",
+                err,
+            )
+
     async def commit(self, message: str | None = None) -> CommitInfo | None:
         """Stage all changes and create a commit.
 
@@ -1547,6 +1703,10 @@ class GitManager:
         merged history is pushed. A failed validation restores the exact local
         state from before the merge and leaves the remote untouched.
 
+        With SOPS enabled, local secret edits are encrypted and committed
+        before a fallback merge, and the merged sidecars are decrypted. A
+        failure after the merge rolls back HEAD and the plaintext secrets.
+
         Args:
             validate: Optional async callback run after a fallback merge. It
                 returns a list of error messages; if non-empty, the merge is
@@ -1559,6 +1719,7 @@ class GitManager:
             PreDeployCheckError: If a fallback merge fails validation.
             RemotePushRejectedError: If the remote rejects the push and the
                 fallback cannot resolve it.
+            SecretsError: If SOPS fails during the fallback merge.
             GitError: If the push or fallback merge fails.
         """
         await self.assert_repository_layout_safe()
@@ -1670,47 +1831,73 @@ class GitManager:
                 and "fatal" not in remote_exists.lower()
             )
 
-            if has_remote_commits:
-                # Remote has commits — merge allowing unrelated histories
-                _LOGGER.info(
-                    "Remote has existing commits — merging with allow-unrelated-histories"
-                )
-                try:
-                    await self._run_git(
-                        "merge", "--allow-unrelated-histories", "--no-edit",
-                        *self._merge_commit_args(),
-                        remote_ref,
-                    )
-                    await self._commit_pending_merge()
-                except CommitSigningError:
-                    # Not a rejection: the merge itself could not be signed.
-                    raise
-                except GitError as conflict_err:
-                    if rejection is None:
-                        raise
-                    # The push stays rejected until the user resolves this.
-                    raise RemotePushRejectedError(
-                        f"{conflict_err}\n{rejection}", rejection.reason
-                    ) from conflict_err
-            # else: remote branch is empty, straight push should work
+            plain_secrets_backup: dict[str, bytes | None] | None = None
+            if has_remote_commits and self._sops_manager is not None:
+                if await self._commit_protected_secrets():
+                    ahead += 1
+                    pre_merge_head = await self.get_head_sha()
+                plain_secrets_backup = await self._backup_plain_secrets()
 
-            # Only validate when this fallback actually imported remote
-            # commits. A normal fast-forward push never reaches this path.
-            post_merge_head = await self.get_head_sha()
-            if (
-                validate is not None
-                and pre_merge_head
-                and post_merge_head != pre_merge_head
-            ):
-                errors = await validate()
-                if errors:
-                    _LOGGER.warning(
-                        "Pre-deploy check failed after push fallback merge; "
-                        "rolling back to %s",
-                        pre_merge_head[:8],
+            merged = False
+            try:
+                if has_remote_commits:
+                    # Remote has commits — merge allowing unrelated histories
+                    _LOGGER.info(
+                        "Remote has existing commits — merging with allow-unrelated-histories"
                     )
-                    await self.reset_hard(pre_merge_head)
-                    raise PreDeployCheckError(errors)
+                    try:
+                        await self._run_git(
+                            "merge", "--allow-unrelated-histories", "--no-edit",
+                            *self._merge_commit_args(),
+                            remote_ref,
+                        )
+                        await self._commit_pending_merge()
+                    except CommitSigningError:
+                        # Not a rejection: the merge itself could not be signed.
+                        raise
+                    except GitError as conflict_err:
+                        if rejection is None:
+                            raise
+                        # The push stays rejected until the user resolves this.
+                        raise RemotePushRejectedError(
+                            f"{conflict_err}\n{rejection}", rejection.reason
+                        ) from conflict_err
+                # else: remote branch is empty, straight push should work
+
+                # Only validate when this fallback actually imported remote
+                # commits. A normal fast-forward push never reaches this path.
+                post_merge_head = await self.get_head_sha()
+                if (
+                    plain_secrets_backup is not None
+                    and post_merge_head != pre_merge_head
+                ):
+                    merged = True
+                    await self._apply_merged_secrets(plain_secrets_backup)
+                if (
+                    validate is not None
+                    and pre_merge_head
+                    and post_merge_head != pre_merge_head
+                ):
+                    errors = await validate()
+                    if errors:
+                        _LOGGER.warning(
+                            "Pre-deploy check failed after push fallback merge; "
+                            "rolling back to %s",
+                            pre_merge_head[:8],
+                        )
+                        await self.reset_hard(pre_merge_head)
+                        raise PreDeployCheckError(errors)
+            except BaseException as err:
+                if plain_secrets_backup is not None:
+                    await asyncio.shield(
+                        self._roll_back_merged_secrets(
+                            pre_merge_head,
+                            plain_secrets_backup,
+                            reset=merged
+                            and not isinstance(err, PreDeployCheckError),
+                        )
+                    )
+                raise
 
             # Retry push
             await self._run_git("push", "-u", "origin", branch)
@@ -1765,8 +1952,14 @@ class GitManager:
         Returns:
             Pull result containing the number of commits and changed files.
 
+        With SOPS enabled, merged sidecars are decrypted. If anything fails
+        after the merge, HEAD and the plaintext secrets are both rolled back.
+
         Raises:
             PreDeployCheckError: If validation fails (after rolling back).
+            TrackedPlaintextSecretError: If backup is True and a plaintext
+                secret is tracked.
+            SecretsError: If SOPS fails (after rolling back).
             GitError: If the pull itself fails.
         """
         await self.assert_repository_layout_safe()
@@ -1779,16 +1972,29 @@ class GitManager:
                 "(Settings → Devices & Services → git-ha-ppens → Configure)."
             )
 
-        # Backup uncommitted changes before pull
+        # Backup uncommitted changes before pull. Secret edits are encrypted
+        # first, so the backup commit holds them and decrypting the merged
+        # sidecars cannot overwrite them.
         if backup:
+            await self._protect_sops_plaintext_secrets()
             porcelain = await self._run_git("status", "--porcelain")
             if porcelain:
                 await self._run_git("add", "-A")
+                if self._sops_manager is not None:
+                    await self._assert_no_plain_secrets_staged()
                 await self._run_git(
                     "commit", "-m",
                     "Backup: auto-saved before pull"
                 )
                 _LOGGER.info("Created backup commit before pull")
+        elif self._sops_manager is not None:
+            # Without a backup commit the edit lives in the sidecar: Git
+            # refuses a merge that would overwrite it, or decrypting the
+            # merged sidecar brings it back.
+            try:
+                await self._sops_manager.sync_secrets_to_encrypted()
+            except (SopsError, OSError) as err:
+                raise SecretsError(f"Could not encrypt secrets: {err}") from err
 
         # Get commit count before pull
         try:
@@ -1801,48 +2007,67 @@ class GitManager:
         # Capture HEAD right before the merge so a rollback restores this exact
         # state (including the backup commit above) and only discards the merge.
         pre_pull_head = await self.get_head_sha()
+        plain_secrets_backup = await self._backup_plain_secrets()
 
         branch = await self._run_git("rev-parse", "--abbrev-ref", "HEAD")
+        merged = False
         try:
-            # Select merge semantics explicitly. Modern Git refuses divergent
-            # pulls when neither a repository nor global preference is set.
-            # Keep the integration deterministic without persisting a setting
-            # that would also affect the user's own Git commands.
-            await self._run_git(
-                "pull",
-                "--no-rebase",
-                "--no-edit",
-                *self._merge_commit_args(),
-                "origin",
-                branch,
-            )
-            await self._commit_pending_merge()
-        except GitError:
-            # A failed merge can leave MERGE_HEAD, conflict markers, and an
-            # unmerged index behind. Abort best-effort before surfacing the
-            # original pull error; for failures before a merge this is a no-op.
-            await self._run_git("merge", "--abort", check=False)
-            raise
-
-        # Count new commits
-        try:
-            count_after = int(
-                await self._run_git("rev-list", "--count", "HEAD")
-            )
-            pulled = count_after - count_before
-        except (GitError, ValueError):
-            pulled = 0
-
-        # Pre-deploy gate: validate the merged result before keeping it.
-        if validate is not None and pulled > 0 and pre_pull_head:
-            errors = await validate()
-            if errors:
-                _LOGGER.warning(
-                    "Pre-deploy check failed after pull; rolling back to %s",
-                    pre_pull_head[:8],
+            try:
+                # Select merge semantics explicitly. Modern Git refuses divergent
+                # pulls when neither a repository nor global preference is set.
+                # Keep the integration deterministic without persisting a setting
+                # that would also affect the user's own Git commands.
+                await self._run_git(
+                    "pull",
+                    "--no-rebase",
+                    "--no-edit",
+                    *self._merge_commit_args(),
+                    "origin",
+                    branch,
                 )
-                await self.reset_hard(pre_pull_head)
-                raise PreDeployCheckError(errors)
+                await self._commit_pending_merge()
+            except GitError:
+                # A failed merge can leave MERGE_HEAD, conflict markers, and an
+                # unmerged index behind. Abort best-effort before surfacing the
+                # original pull error; for failures before a merge this is a no-op.
+                await self._run_git("merge", "--abort", check=False)
+                raise
+
+            # Count new commits
+            try:
+                count_after = int(
+                    await self._run_git("rev-list", "--count", "HEAD")
+                )
+                pulled = count_after - count_before
+            except (GitError, ValueError):
+                pulled = 0
+
+            if plain_secrets_backup is not None and (
+                pulled > 0 or await self.get_head_sha() != pre_pull_head
+            ):
+                merged = True
+                await self._apply_merged_secrets(plain_secrets_backup)
+
+            # Pre-deploy gate: validate the merged result before keeping it.
+            if validate is not None and pulled > 0 and pre_pull_head:
+                errors = await validate()
+                if errors:
+                    _LOGGER.warning(
+                        "Pre-deploy check failed after pull; rolling back to %s",
+                        pre_pull_head[:8],
+                    )
+                    await self.reset_hard(pre_pull_head)
+                    raise PreDeployCheckError(errors)
+        except BaseException as err:
+            if plain_secrets_backup is not None:
+                await asyncio.shield(
+                    self._roll_back_merged_secrets(
+                        pre_pull_head,
+                        plain_secrets_backup,
+                        reset=merged and not isinstance(err, PreDeployCheckError),
+                    )
+                )
+            raise
 
         changed_files: list[str] = []
         if pre_pull_head:
