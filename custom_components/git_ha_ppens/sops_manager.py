@@ -1177,31 +1177,46 @@ class SopsManager:
     ) -> dict[str, bytes | None]:
         """Snapshot current contents of all plain secret files for atomic rollback.
 
-        Returns a dictionary mapping relative plain paths to their bytes, or None if the file did not exist.
+        Covers existing plain secrets and the plain targets of all encrypted
+        sidecars. Returns a dictionary mapping relative plain paths to their
+        bytes, or None if the file did not exist.
+
+        Raises:
+            SopsError: If an existing file cannot be read. Rollback would
+                otherwise treat it as absent and delete it.
         """
-        enc_pairs = self.resolve_encrypted_secret_files(files)
+        plain_paths = set(self.resolve_plain_secret_files(files))
+        plain_paths.update(
+            plain_rel for _, plain_rel in self.resolve_encrypted_secret_files(files)
+        )
+
         backup: dict[str, bytes | None] = {}
-        for _, plain_rel in enc_pairs:
-            plain_file = self._repo_path / plain_rel
-            if plain_file.is_file():
-                try:
-                    backup[plain_rel] = plain_file.read_bytes()
-                except OSError:
-                    backup[plain_rel] = None
-            else:
+        for plain_rel in sorted(plain_paths):
+            try:
+                backup[plain_rel] = (self._repo_path / plain_rel).read_bytes()
+            except (FileNotFoundError, NotADirectoryError):
                 backup[plain_rel] = None
+            except OSError as err:
+                raise SopsError(
+                    f"Could not back up secret file '{plain_rel}': {err}"
+                ) from err
         return backup
 
     def restore_plain_secrets_backup(
         self, backup: dict[str, bytes | None]
     ) -> None:
-        """Restore plain secret files from a previous backup snapshot."""
+        """Restore plain secret files from a previous backup snapshot.
+
+        The hash cache entry of each restored file is reset to the restored
+        content, so it is not encrypted again without a real change.
+        """
         for plain_rel, content in backup.items():
             plain_file = self._repo_path / plain_rel
             try:
                 if content is None:
                     if plain_file.is_file():
                         plain_file.unlink()
+                    self._plain_hashes.pop(plain_rel, None)
                 else:
                     plain_file.parent.mkdir(parents=True, exist_ok=True)
                     temp_file = self._temp_path(plain_file.name)
@@ -1209,9 +1224,11 @@ class SopsManager:
                     with open(fd, "wb") as f:
                         f.write(content)
                     temp_file.replace(plain_file)
+                    self._plain_hashes[plain_rel] = hashlib.sha256(content).hexdigest()
             except OSError as err:
                 _LOGGER.error(
                     "Failed to restore plain secret '%s' during rollback: %s",
                     plain_rel,
                     err,
                 )
+        self._save_cached_hashes()
