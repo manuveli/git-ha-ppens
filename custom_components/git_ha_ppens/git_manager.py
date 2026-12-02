@@ -457,16 +457,6 @@ class GitManager:
         return self._repo_path
 
     @property
-    def sops_manager(self) -> SopsManager | None:
-        """Return the SOPS manager, or None when SOPS is disabled."""
-        return self._sops_manager
-
-    @sops_manager.setter
-    def sops_manager(self, manager: SopsManager | None) -> None:
-        """Set or clear the SOPS manager."""
-        self._sops_manager = manager
-
-    @property
     def signing_enabled(self) -> bool:
         """Return whether commits are signed with an SSH key."""
         return self._signing_key_path is not None
@@ -1305,16 +1295,23 @@ class GitManager:
         """Return configured plaintext secret paths present in the Git index.
 
         Uses ``ls-files -z`` so paths Git would otherwise quote (non-ASCII,
-        quotes, control characters) are returned verbatim.
+        quotes, control characters) are returned verbatim. Symbolic links
+        (mode 120000) are skipped: Git stores only the link target, never the
+        content. SopsManager rejects a link whose target is not itself a
+        configured secret.
         """
         if self._sops_manager is None:
             return []
-        output = await self._run_git("ls-files", "-z")
-        return sorted(
-            path
-            for path in output.split("\x00")
-            if path and self._sops_manager.is_plain_secret_path(path)
-        )
+        output = await self._run_git("ls-files", "-s", "-z")
+        paths: set[str] = set()
+        for entry in output.split("\x00"):
+            # "<mode> <object> <stage>\t<path>"
+            info, separator, path = entry.partition("\t")
+            if not separator or info.startswith("120000 "):
+                continue
+            if self._sops_manager.is_plain_secret_path(path):
+                paths.add(path)
+        return sorted(paths)
 
     async def untrack_plain_secrets(self) -> list[str]:
         """Remove tracked plaintext secrets from the index, never from disk.
@@ -1394,12 +1391,12 @@ class GitManager:
             )
 
     async def _assert_no_plain_secrets_staged(self) -> None:
-        """Unstage plaintext secrets that reached the index after the checks.
+        """Unstage plaintext secrets that staging added to the index.
 
-        A secret created while staging, or a .gitignore negation added
-        concurrently, can slip past ``_protect_sops_plaintext_secrets``.
-        Those paths were not in the index before staging, so removing them
-        restores their previous index state.
+        ``_protect_sops_plaintext_secrets`` ensures no plaintext secret was in
+        the index before staging, so removing any found here restores its
+        previous index state. This covers secret files the earlier checks did
+        not see, such as one created while staging.
 
         Raises:
             SecretsError: If any plaintext secret was staged.
@@ -1409,8 +1406,10 @@ class GitManager:
             return
         await self._unstage_paths(staged)
         raise SecretsError(
-            "Refusing to commit: plaintext secret file(s) were staged after "
-            "the SOPS checks and have been unstaged again: " + ", ".join(staged)
+            "Refusing to commit: plaintext secret file(s) were not ignored by "
+            ".gitignore and have been unstaged again: " + ", ".join(staged)
+            + ". Commit again to encrypt them, or check .gitignore for a "
+            "rule that re-includes them."
         )
 
     async def commit(self, message: str | None = None) -> CommitInfo | None:
