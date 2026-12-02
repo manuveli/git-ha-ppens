@@ -1378,6 +1378,12 @@ class GitManager:
                 "- never commit these"
             ),
         )
+        # The rules above may have created .gitignore after encryption ran
+        # ensure_sops_gitignore(), which skips a missing file.
+        try:
+            await self._sops_manager.ensure_sops_gitignore()
+        except OSError as err:
+            raise SecretsError(f"Could not update .gitignore: {err}") from err
         remaining = [
             path for path in unignored if not await self._is_path_ignored(path)
         ]
@@ -1434,15 +1440,22 @@ class GitManager:
         except (SopsError, OSError) as err:
             raise SecretsError(f"Could not find encrypted secrets: {err}") from err
 
-        candidates = {enc_rel for enc_rel, _ in pairs} | {".sops.yaml", ".gitignore"}
+        candidates = sorted(
+            {enc_rel for enc_rel, _ in pairs} | {".sops.yaml", ".gitignore"}
+        )
         literal = {"GIT_LITERAL_PATHSPECS": "1"}
-        status = await self._run_git(
-            "status", "--porcelain", "-z", "--untracked-files=all",
-            "--", *sorted(candidates),
+        modified = await self._run_git(
+            "diff", "--name-only", "--no-renames", "-z", "HEAD",
+            "--", *candidates,
+            extra_env=literal,
+        )
+        untracked = await self._run_git(
+            "ls-files", "--others", "--exclude-standard", "-z",
+            "--", *candidates,
             extra_env=literal,
         )
         changed = sorted(
-            {entry[3:] for entry in status.split("\x00")} & candidates
+            {path for path in f"{modified}\x00{untracked}".split("\x00") if path}
         )
         if not changed:
             return False
@@ -1473,40 +1486,50 @@ class GitManager:
 
     def _plain_secrets_changed_since(
         self, backup: dict[str, bytes | None]
-    ) -> dict[str, bytes | None]:
-        """Return the backup entries whose file no longer has that content."""
-        changed: dict[str, bytes | None] = {}
+    ) -> dict[str, bytes]:
+        """Return the existing backed-up files that no longer have that content."""
+        changed: dict[str, bytes] = {}
         for plain_rel, content in backup.items():
-            try:
-                current = (Path(self._repo_path) / plain_rel).read_bytes()
-            except (FileNotFoundError, NotADirectoryError):
-                current = None
-            except OSError:
-                changed[plain_rel] = content
+            if content is None:
                 continue
-            if current != content:
-                changed[plain_rel] = content
+            try:
+                if (Path(self._repo_path) / plain_rel).read_bytes() == content:
+                    continue
+            except OSError:
+                pass
+            changed[plain_rel] = content
         return changed
+
+    async def _with_merged_sidecar_targets(
+        self, backup: dict[str, bytes | None]
+    ) -> dict[str, bytes | None]:
+        """Return ``backup`` plus the merged sidecars' new targets as absent.
+
+        Decrypting creates these files, so a rollback must remove them again.
+
+        Raises:
+            SecretsError: If the sidecars cannot be listed.
+        """
+        try:
+            pairs = await asyncio.to_thread(
+                self._sops_manager.resolve_encrypted_secret_files
+            )
+        except (SopsError, OSError) as err:
+            raise SecretsError(f"Could not find encrypted secrets: {err}") from err
+        return {**{plain_rel: None for _, plain_rel in pairs}, **backup}
 
     async def _apply_merged_secrets(self, backup: dict[str, bytes | None]) -> None:
         """Decrypt the merged sidecars without losing local plaintext.
 
         A merge deletes a plaintext secret that the remote stopped tracking
         and overwrites one that the remote tracks again. After every sidecar
-        is decrypted, any other backed-up file the merge changed gets its
-        local content back.
-
-        The plaintext targets of sidecars the merge added are recorded in
-        ``backup`` as absent, so a rollback removes them again.
+        is decrypted, a backed-up file without a sidecar that the merge
+        changed gets its local content back. A file the merge added is kept.
 
         Raises:
             SecretsError: If decryption or the restore fails.
         """
         try:
-            for _, plain_rel in await asyncio.to_thread(
-                self._sops_manager.resolve_encrypted_secret_files
-            ):
-                backup.setdefault(plain_rel, None)
             decrypted = set(await self._sops_manager.sync_encrypted_to_secrets())
             changed = {
                 plain_rel: content
@@ -1533,8 +1556,6 @@ class GitManager:
         self,
         head: str,
         backup: dict[str, bytes | None],
-        *,
-        reset: bool,
     ) -> None:
         """Undo a merge, then put back the plaintext secrets from before it.
 
@@ -1545,14 +1566,13 @@ class GitManager:
         Args:
             head: HEAD before the merge.
             backup: Plaintext snapshot taken before the merge.
-            reset: Reset to ``head`` even if HEAD looks unchanged.
         """
         try:
             if await self._run_git(
                 "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False
             ):
                 await self._run_git("merge", "--abort", check=False)
-            if head and (reset or await self.get_head_sha() != head):
+            if head and await self.get_head_sha() != head:
                 await self.reset_hard(head)
         except GitError as err:
             _LOGGER.error("Could not roll back the merge to %s: %s", head[:8], err)
@@ -1838,7 +1858,7 @@ class GitManager:
                     pre_merge_head = await self.get_head_sha()
                 plain_secrets_backup = await self._backup_plain_secrets()
 
-            merged = False
+            rollback_backup = plain_secrets_backup
             try:
                 if has_remote_commits:
                     # Remote has commits — merge allowing unrelated histories
@@ -1871,7 +1891,9 @@ class GitManager:
                     plain_secrets_backup is not None
                     and post_merge_head != pre_merge_head
                 ):
-                    merged = True
+                    rollback_backup = await self._with_merged_sidecar_targets(
+                        plain_secrets_backup
+                    )
                     await self._apply_merged_secrets(plain_secrets_backup)
                 if (
                     validate is not None
@@ -1887,14 +1909,11 @@ class GitManager:
                         )
                         await self.reset_hard(pre_merge_head)
                         raise PreDeployCheckError(errors)
-            except BaseException as err:
-                if plain_secrets_backup is not None:
+            except BaseException:
+                if rollback_backup is not None:
                     await asyncio.shield(
                         self._roll_back_merged_secrets(
-                            pre_merge_head,
-                            plain_secrets_backup,
-                            reset=merged
-                            and not isinstance(err, PreDeployCheckError),
+                            pre_merge_head, rollback_backup
                         )
                     )
                 raise
@@ -1954,6 +1973,9 @@ class GitManager:
 
         With SOPS enabled, merged sidecars are decrypted. If anything fails
         after the merge, HEAD and the plaintext secrets are both rolled back.
+        As without SOPS, rolling back a merge with backup=False hard-resets
+        and so discards uncommitted edits to tracked files; plaintext secret
+        edits are restored.
 
         Raises:
             PreDeployCheckError: If validation fails (after rolling back).
@@ -1987,14 +2009,21 @@ class GitManager:
                     "Backup: auto-saved before pull"
                 )
                 _LOGGER.info("Created backup commit before pull")
-        elif self._sops_manager is not None:
-            # Without a backup commit the edit lives in the sidecar: Git
-            # refuses a merge that would overwrite it, or decrypting the
-            # merged sidecar brings it back.
-            try:
-                await self._sops_manager.sync_secrets_to_encrypted()
-            except (SopsError, OSError) as err:
-                raise SecretsError(f"Could not encrypt secrets: {err}") from err
+            plain_secrets_backup = await self._backup_plain_secrets()
+        else:
+            # Snapshot before encrypting: a rollback resets the uncommitted
+            # sidecar, so the hash cache must return to "not yet encrypted".
+            plain_secrets_backup = await self._backup_plain_secrets()
+            if self._sops_manager is not None:
+                # Without a backup commit the edit lives in the sidecar: Git
+                # refuses a merge that would overwrite it, or decrypting the
+                # merged sidecar brings it back.
+                try:
+                    await self._sops_manager.sync_secrets_to_encrypted()
+                except (SopsError, OSError) as err:
+                    raise SecretsError(
+                        f"Could not encrypt secrets: {err}"
+                    ) from err
 
         # Get commit count before pull
         try:
@@ -2007,10 +2036,9 @@ class GitManager:
         # Capture HEAD right before the merge so a rollback restores this exact
         # state (including the backup commit above) and only discards the merge.
         pre_pull_head = await self.get_head_sha()
-        plain_secrets_backup = await self._backup_plain_secrets()
 
         branch = await self._run_git("rev-parse", "--abbrev-ref", "HEAD")
-        merged = False
+        rollback_backup = plain_secrets_backup
         try:
             try:
                 # Select merge semantics explicitly. Modern Git refuses divergent
@@ -2045,7 +2073,9 @@ class GitManager:
             if plain_secrets_backup is not None and (
                 pulled > 0 or await self.get_head_sha() != pre_pull_head
             ):
-                merged = True
+                rollback_backup = await self._with_merged_sidecar_targets(
+                    plain_secrets_backup
+                )
                 await self._apply_merged_secrets(plain_secrets_backup)
 
             # Pre-deploy gate: validate the merged result before keeping it.
@@ -2058,14 +2088,10 @@ class GitManager:
                     )
                     await self.reset_hard(pre_pull_head)
                     raise PreDeployCheckError(errors)
-        except BaseException as err:
-            if plain_secrets_backup is not None:
+        except BaseException:
+            if rollback_backup is not None:
                 await asyncio.shield(
-                    self._roll_back_merged_secrets(
-                        pre_pull_head,
-                        plain_secrets_backup,
-                        reset=merged and not isinstance(err, PreDeployCheckError),
-                    )
+                    self._roll_back_merged_secrets(pre_pull_head, rollback_backup)
                 )
             raise
 
