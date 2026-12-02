@@ -38,6 +38,10 @@ _BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 AGE_SECRET_KEY_HRP: Final = "AGE-SECRET-KEY-"
 AGE_RECIPIENT_HRP: Final = "age"
 
+# SOPS quotes excerpts of the input it cannot parse, which may be plaintext.
+_QUOTED_EXCERPT = re.compile(r"`[^`]*`|'[^']*'|\"[^\"]*\"")
+
+
 class SopsError(Exception):
     """Base exception for all SOPS operations."""
 
@@ -358,9 +362,13 @@ class SopsManager:
             raise SopsError(f"Failed to execute SOPS binary: {err}") from err
 
         if process.returncode != 0:
+            # stdout may be decrypted content and is never reported.
             stderr = stderr_bytes.decode("utf-8", errors="replace").strip()
-            stdout_preview = stdout_bytes.decode("utf-8", errors="replace").strip()
-            err_msg = self._redact_output(stderr or stdout_preview or f"code {process.returncode}")
+            err_msg = (
+                self._redact_output(_QUOTED_EXCERPT.sub("[REDACTED]", stderr))
+                if stderr
+                else f"exit code {process.returncode}"
+            )
             raise SopsError(f"SOPS command failed: {err_msg}")
 
         return stdout_bytes
