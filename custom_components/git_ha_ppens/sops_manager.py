@@ -1152,16 +1152,22 @@ class SopsManager:
         return safe_results
 
     @staticmethod
-    def _is_excluded_secret_path(relative_path: str) -> bool:
+    def _is_internal_path(relative_path: str) -> bool:
+        """Return whether a path lies in Git metadata or Home Assistant storage."""
+        parts = Path(relative_path).parts
+        return bool(parts) and (parts[0] == ".storage" or ".git" in parts)
+
+    @classmethod
+    def _is_excluded_secret_path(cls, relative_path: str) -> bool:
         """Return whether a matching path must never count as a plain secret."""
-        rel_lower = relative_path.lower()
+        name = Path(relative_path).name.lower()
         return (
-            relative_path.startswith((".git", ".storage"))
-            or rel_lower.endswith((".enc.yaml", ".enc.yml", ".enc.json"))
-            or rel_lower.endswith((".sops.yaml", ".sops.yml"))
-            or ".example." in rel_lower
-            or ".sample." in rel_lower
-            or ".template." in rel_lower
+            cls._is_internal_path(relative_path)
+            or name.endswith((".enc.yaml", ".enc.yml", ".enc.json"))
+            or name.endswith((".sops.yaml", ".sops.yml"))
+            or ".example." in name
+            or ".sample." in name
+            or ".template." in name
         )
 
     def is_plain_secret_path(self, relative_path: str) -> bool:
@@ -1300,15 +1306,17 @@ class SopsManager:
                     enc_rel = str(path.relative_to(self._repo_path))
                 except ValueError:
                     continue
-                if not enc_rel.startswith((".git", ".storage")):
+                if not self._is_internal_path(enc_rel):
                     found.append(enc_rel)
             return found
 
         for pattern in patterns:
             for enc_rel in _sidecars_matching(self.get_encrypted_relative_path(pattern)):
-                pairs[enc_rel] = self._matching_plain_path(
+                plain_rel = self._matching_plain_path(
                     enc_rel, pattern
                 ) or self.get_plain_relative_path(enc_rel)
+                if not self._is_excluded_secret_path(plain_rel):
+                    pairs[enc_rel] = plain_rel
 
         # Wildcard and extensionless patterns do not name every sidecar suffix
         for suffix in (".enc.yaml", ".enc.yml", ".enc.json"):
