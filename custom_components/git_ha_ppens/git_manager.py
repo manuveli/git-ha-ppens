@@ -1642,6 +1642,22 @@ class GitManager:
         )
         return {path for path in output.split("\x00") if path}
 
+    async def _paths_changed_by_failed_merge(self, old: str) -> set[str] | None:
+        """Return the paths a failed merge from ``old`` may have changed.
+
+        Without MERGE_HEAD the merge stopped before touching the working
+        tree. None means the paths are unknown.
+        """
+        try:
+            if not await self._run_git(
+                "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False
+            ):
+                return set()
+            return await self._paths_changed_since(old, "MERGE_HEAD")
+        except GitError as err:
+            _LOGGER.debug("Could not list the paths of the failed merge: %s", err)
+            return None
+
     async def _track_merged_secrets(
         self, backup: dict[str, bytes | None], old: str, new: str | None = None
     ) -> _MergedSecrets:
@@ -2037,10 +2053,13 @@ class GitManager:
 
             plain_secrets_backup: dict[str, bytes | None] | None = None
             if has_remote_commits and self._sops_manager is not None:
+                # Snapshot first: a secret saved after the encryption below
+                # then differs from the snapshot and counts as saved during
+                # the merge.
+                plain_secrets_backup = await self._backup_plain_secrets()
                 if await self._commit_protected_secrets():
                     ahead += 1
                     pre_merge_head = await self.get_head_sha()
-                plain_secrets_backup = await self._backup_plain_secrets()
 
             rollback = (
                 _MergedSecrets(plain_secrets_backup)
@@ -2060,11 +2079,19 @@ class GitManager:
                             remote_ref,
                         )
                         await self._commit_pending_merge()
-                    except CommitSigningError:
-                        # Not a rejection: the merge itself could not be signed.
-                        raise
                     except GitError as conflict_err:
-                        if rejection is None:
+                        if rollback is not None:
+                            rollback.changed = (
+                                await self._paths_changed_by_failed_merge(
+                                    pre_merge_head
+                                )
+                            )
+                        # A signing failure is not a rejection: the merge
+                        # itself could not be signed.
+                        if (
+                            isinstance(conflict_err, CommitSigningError)
+                            or rejection is None
+                        ):
                             raise
                         # The push stays rejected until the user resolves this.
                         raise RemotePushRejectedError(
@@ -2184,7 +2211,10 @@ class GitManager:
 
         # Backup uncommitted changes before pull. Secret edits are encrypted
         # first, so the backup commit holds them and decrypting the merged
-        # sidecars cannot overwrite them.
+        # sidecars cannot overwrite them. The plaintext snapshot comes first
+        # in both branches: a secret saved after the encryption then differs
+        # from it and counts as saved during the pull.
+        plain_secrets_backup = await self._backup_plain_secrets()
         if backup:
             await self._protect_sops_plaintext_secrets()
             porcelain = await self._run_git("status", "--porcelain")
@@ -2197,14 +2227,11 @@ class GitManager:
                     "Backup: auto-saved before pull"
                 )
                 _LOGGER.info("Created backup commit before pull")
-            plain_secrets_backup = await self._backup_plain_secrets()
-        else:
-            plain_secrets_backup = await self._backup_plain_secrets()
-            if self._sops_manager is not None:
-                # Without a backup commit the edit lives in the sidecar: Git
-                # refuses a merge that would overwrite it, or decrypting the
-                # merged sidecar brings it back.
-                await self._encrypt_plain_secrets()
+        elif self._sops_manager is not None:
+            # Without a backup commit the edit lives in the sidecar: Git
+            # refuses a merge that would overwrite it, or decrypting the
+            # merged sidecar brings it back.
+            await self._encrypt_plain_secrets()
 
         # Get commit count before pull
         try:
@@ -2245,13 +2272,10 @@ class GitManager:
                 if plain_secrets_backup is not None and await self._run_git(
                     "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False
                 ):
-                    rollback = _MergedSecrets(plain_secrets_backup)
-                    try:
-                        rollback.changed = await self._paths_changed_since(
-                            pre_pull_head, "MERGE_HEAD"
-                        )
-                    except GitError as err:
-                        _LOGGER.debug("Could not list the merged paths: %s", err)
+                    rollback = _MergedSecrets(
+                        plain_secrets_backup,
+                        await self._paths_changed_by_failed_merge(pre_pull_head),
+                    )
                 await self._run_git("merge", "--abort", check=False)
                 raise
 
@@ -2552,6 +2576,9 @@ class GitManager:
             raise StaleRestorePreviewError(
                 "Repository history changed after the restore preview was created"
             )
+        # Snapshot before encrypting: a secret saved afterwards then differs
+        # from it and counts as saved during the restore.
+        plain_secrets_backup = await self._backup_plain_secrets()
         await self._protect_sops_plaintext_secrets()
         if not await self.is_worktree_clean():
             raise DirtyWorkingTreeError(
@@ -2567,7 +2594,6 @@ class GitManager:
         original_head = current_head
         restore_verified = False
         restore_commit: CommitInfo | None = None
-        plain_secrets_backup = await self._backup_plain_secrets()
         rollback = (
             _MergedSecrets(plain_secrets_backup)
             if plain_secrets_backup is not None
