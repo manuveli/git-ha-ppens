@@ -1517,7 +1517,14 @@ class GitManager:
         if not changed:
             return False
 
-        await self._run_git("add", "-A", "--", *changed, extra_env=literal)
+        # A tracked sidecar may sit in an ignored directory, and "git add"
+        # refuses ignored paths, so tracked paths are staged with "-u".
+        tracked = [path for path in modified.split("\x00") if path]
+        new = [path for path in untracked.split("\x00") if path]
+        if tracked:
+            await self._run_git("add", "-u", "--", *tracked, extra_env=literal)
+        if new:
+            await self._run_git("add", "--", *new, extra_env=literal)
         await self._assert_no_plain_secrets_staged()
         await self._run_git(
             "commit", "-m", "Auto: encrypt secrets before merging remote changes",
