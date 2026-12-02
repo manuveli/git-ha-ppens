@@ -386,7 +386,8 @@ class TrackedPlaintextSecretRepair(RepairsFlow):
             return self.async_abort(reason="sops_disabled")
 
         errors: dict[str, str] = {}
-        if user_input is not None:
+        # Home Assistant opens a repair flow with {"issue_id": ...}
+        if user_input is not None and _CONFIRM_UNTRACK_SECRETS in user_input:
             if not user_input.get(_CONFIRM_UNTRACK_SECRETS, False):
                 errors["base"] = "confirm_required"
             else:
