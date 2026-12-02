@@ -7,6 +7,7 @@ encryption/decryption of Home Assistant secrets for GitOps workflows.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -758,6 +759,26 @@ class SopsManager:
             )
         return git_dir / f"{file_name}.{os.getpid()}.{secrets.token_hex(8)}.tmp"
 
+    def _replace_with_private_file(self, target: Path, content: bytes) -> None:
+        """Atomically replace ``target`` with a file only the owner can read.
+
+        The temporary file is created with restricted permissions and removed
+        again if writing or replacing fails.
+
+        Raises:
+            SopsError: If .git is not a directory.
+            OSError: If the file cannot be written or replaced.
+        """
+        temp_file = self._temp_path(target.name)
+        try:
+            fd = os.open(temp_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with open(fd, "wb") as f:
+                f.write(content)
+            temp_file.replace(target)
+        finally:
+            with contextlib.suppress(OSError):
+                temp_file.unlink(missing_ok=True)
+
     async def encrypt_file(
         self,
         plain_relative_path: str,
@@ -862,6 +883,10 @@ class SopsManager:
 
         Validates YAML structure before atomically writing to target.
         Returns True if decrypted successfully.
+
+        Raises:
+            SopsDecryptionError: If decryption, validation or writing fails,
+                or the plaintext path is a symlink.
         """
         enc_file = self._repo_path / enc_relative_path
         if not enc_file.is_file():
@@ -875,6 +900,10 @@ class SopsManager:
 
         target_rel = plain_relative_path or self.get_plain_relative_path(enc_relative_path)
         plain_file = self._repo_path / target_rel
+        if plain_file.is_symlink():
+            raise SopsDecryptionError(
+                f"Refusing to replace symlink '{target_rel}' with decrypted content."
+            )
 
         # The envelope (the .enc.* file itself) is always YAML/JSON; the
         # content it wraps may not be. Passing --output-type explicitly makes
@@ -885,7 +914,6 @@ class SopsManager:
         content_type = self._sops_content_type(target_rel)
         is_binary_content = content_type == "binary"
 
-        temp_plain = self._temp_path(plain_file.name)
         bin_path = await self.get_binary_path()
         plain_file.parent.mkdir(parents=True, exist_ok=True)
 
@@ -949,10 +977,9 @@ class SopsManager:
                 ) from err
 
         try:
-            await asyncio.to_thread(temp_plain.write_bytes, output_bytes)
-            # Secure permissions: only owner can read secrets
-            temp_plain.chmod(0o600)
-            temp_plain.replace(plain_file)
+            await asyncio.to_thread(
+                self._replace_with_private_file, plain_file, output_bytes
+            )
             # Update hash cache and sync mtime with encrypted file
             self._plain_hashes[target_rel] = hashlib.sha256(output_bytes).hexdigest()
             self._save_cached_hashes()
@@ -964,11 +991,6 @@ class SopsManager:
             _LOGGER.info("Decrypted %s -> %s", enc_relative_path, target_rel)
             return True
         except Exception as err:
-            if temp_plain.exists():
-                try:
-                    temp_plain.unlink()
-                except OSError:
-                    pass
             raise SopsDecryptionError(
                 f"Failed to write decrypted file '{target_rel}': {err}"
             ) from err
@@ -1007,6 +1029,9 @@ class SopsManager:
             try:
                 p.resolve().relative_to(root_resolved)
             except ValueError:
+                _LOGGER.warning(
+                    "Ignoring '%s': it resolves outside the repository", p
+                )
                 continue
             safe_results.append(p)
         return safe_results
@@ -1038,10 +1063,48 @@ class SopsManager:
             for pattern in self._secrets_files
         )
 
+    def _is_reached_through_symlink(self, relative_path: str) -> bool:
+        """Return whether the file or a parent inside the repository is a link."""
+        current = self._repo_path
+        for part in Path(relative_path).parts:
+            current /= part
+            if current.is_symlink():
+                return True
+        return False
+
+    def _check_symlinked_secret(self, relative_path: str) -> None:
+        """Accept a symlinked match only if its target is handled on its own.
+
+        Git commits a link, not its content. Encrypting through the link would
+        either duplicate a secret that is already handled or pull an unrelated
+        file into a sidecar.
+
+        Raises:
+            SopsConfigError: If the target is not a configured plain secret.
+        """
+        target = (self._repo_path / relative_path).resolve()
+        target_rel = target.relative_to(self._repo_path.resolve()).as_posix()
+        if not self.is_plain_secret_path(target_rel):
+            raise SopsConfigError(
+                f"Secret file '{relative_path}' is a symlink to '{target_rel}', "
+                "which is not a configured secret file. Replace the link with a "
+                "regular file or configure the target as a secret file."
+            )
+        _LOGGER.debug(
+            "Skipping symlink '%s': its target '%s' is a configured secret",
+            relative_path,
+            target_rel,
+        )
+
     def resolve_plain_secret_files(
         self, files: Sequence[str] | None = None
     ) -> list[str]:
-        """Resolve configured files and glob patterns to existing relative filepaths."""
+        """Resolve configured files and glob patterns to existing relative filepaths.
+
+        Raises:
+            SopsConfigError: If a match is a symlink to a file inside the
+                repository that is not itself a configured secret.
+        """
         patterns = files if files is not None else self._secrets_files
         found: set[str] = set()
 
@@ -1057,8 +1120,12 @@ class SopsManager:
                         rel = str(path.relative_to(self._repo_path))
                     except ValueError:
                         continue
-                    if not self._is_excluded_secret_path(rel):
-                        found.add(rel)
+                    if self._is_excluded_secret_path(rel):
+                        continue
+                    if self._is_reached_through_symlink(rel):
+                        self._check_symlinked_secret(rel)
+                        continue
+                    found.add(rel)
 
         return sorted(found)
 
@@ -1179,11 +1246,13 @@ class SopsManager:
 
         Covers existing plain secrets and the plain targets of all encrypted
         sidecars. Returns a dictionary mapping relative plain paths to their
-        bytes, or None if the file did not exist.
+        bytes, or None if the file did not exist. Symlinks are left out:
+        decryption never replaces them.
 
         Raises:
             SopsError: If an existing file cannot be read. Rollback would
                 otherwise treat it as absent and delete it.
+            SopsConfigError: If a plain secret is an unsupported symlink.
         """
         plain_paths = set(self.resolve_plain_secret_files(files))
         plain_paths.update(
@@ -1192,8 +1261,11 @@ class SopsManager:
 
         backup: dict[str, bytes | None] = {}
         for plain_rel in sorted(plain_paths):
+            plain_file = self._repo_path / plain_rel
             try:
-                backup[plain_rel] = (self._repo_path / plain_rel).read_bytes()
+                if plain_file.is_symlink():
+                    continue
+                backup[plain_rel] = plain_file.read_bytes()
             except (FileNotFoundError, NotADirectoryError):
                 backup[plain_rel] = None
             except OSError as err:
@@ -1208,8 +1280,14 @@ class SopsManager:
         """Restore plain secret files from a previous backup snapshot.
 
         The hash cache entry of each restored file is reset to the restored
-        content, so it is not encrypted again without a real change.
+        content, so it is not encrypted again without a real change. A failure
+        never stops the remaining files from being restored.
+
+        Raises:
+            SopsError: After all files were tried, if .git is not a directory
+                and at least one file could therefore not be written.
         """
+        failure: SopsError | None = None
         for plain_rel, content in backup.items():
             plain_file = self._repo_path / plain_rel
             try:
@@ -1219,16 +1297,16 @@ class SopsManager:
                     self._plain_hashes.pop(plain_rel, None)
                 else:
                     plain_file.parent.mkdir(parents=True, exist_ok=True)
-                    temp_file = self._temp_path(plain_file.name)
-                    fd = os.open(temp_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                    with open(fd, "wb") as f:
-                        f.write(content)
-                    temp_file.replace(plain_file)
+                    self._replace_with_private_file(plain_file, content)
                     self._plain_hashes[plain_rel] = hashlib.sha256(content).hexdigest()
-            except OSError as err:
+            except (OSError, SopsError) as err:
                 _LOGGER.error(
                     "Failed to restore plain secret '%s' during rollback: %s",
                     plain_rel,
                     err,
                 )
+                if isinstance(err, SopsError):
+                    failure = err
         self._save_cached_hashes()
+        if failure is not None:
+            raise failure
