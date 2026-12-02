@@ -1475,19 +1475,37 @@ class SopsManager:
                 raise
         return processed
 
-    async def sync_encrypted_to_secrets(self) -> list[str]:
+    async def sync_encrypted_to_secrets(
+        self,
+        pairs: Sequence[tuple[str, str]] | None = None,
+        written: dict[str, bytes] | None = None,
+    ) -> list[str]:
         """Decrypt all existing encrypted secret files to plain secrets.yaml.
+
+        Args:
+            pairs: (sidecar, plain) relative paths to decrypt, as returned by
+                resolve_encrypted_secret_files(); None decrypts all of them.
+            written: Receives the content of each plain file right after it
+                was decrypted, even if a later one fails.
 
         Returns list of plain relative filepaths that were restored.
         Path.glob() is blocking I/O and must run in an executor thread.
         """
-        enc_pairs = await asyncio.to_thread(self.resolve_encrypted_secret_files)
+        enc_pairs = (
+            pairs
+            if pairs is not None
+            else await asyncio.to_thread(self.resolve_encrypted_secret_files)
+        )
         restored: list[str] = []
         for enc_rel, plain_rel in enc_pairs:
             try:
                 decrypted = await self.decrypt_file(enc_rel, plain_rel)
                 if decrypted:
                     restored.append(plain_rel)
+                    if written is not None:
+                        written[plain_rel] = await asyncio.to_thread(
+                            (self._repo_path / plain_rel).read_bytes
+                        )
             except SopsError as err:
                 _LOGGER.error("Could not decrypt secret file '%s': %s", enc_rel, err)
                 raise
