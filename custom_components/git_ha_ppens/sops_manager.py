@@ -945,6 +945,16 @@ class SopsManager:
             _LOGGER.warning("Could not read secret file '%s': %s", plain_relative_path, err)
             return False
 
+        if sidecar_bytes is None and await self._is_empty_yaml(
+            plain_relative_path, content_bytes
+        ):
+            # SOPS cannot encrypt a YAML file without data, and there is no
+            # secret to protect yet. With a sidecar the error must surface,
+            # or the sidecar would keep the removed secrets.
+            _LOGGER.debug("Skipping '%s': it holds no YAML data", plain_relative_path)
+            await self._record_hashes(plain_relative_path, content_bytes, None)
+            return False
+
         if sidecar_bytes is not None and await self._sidecar_holds(
             plain_relative_path, content_bytes, target_rel, sidecar_bytes
         ):
@@ -1009,6 +1019,15 @@ class SopsManager:
         await self._record_hashes(plain_relative_path, content_bytes, new_sidecar)
         _LOGGER.info("Encrypted %s -> %s", plain_relative_path, target_rel)
         return True
+
+    async def _is_empty_yaml(self, plain_relative_path: str, content: bytes) -> bool:
+        """Return whether a YAML secret is empty or holds only comments."""
+        if self._sops_content_type(plain_relative_path) != "yaml":
+            return False
+        try:
+            return await asyncio.to_thread(yaml.safe_load, content) is None
+        except (yaml.YAMLError, UnicodeDecodeError):
+            return False
 
     def _cached_match(
         self, plain_relative_path: str, content: bytes, sidecar: bytes
@@ -1427,16 +1446,25 @@ class SopsManager:
             _LOGGER.warning("Ignoring '%s': it is reached through a symlink", enc_rel)
         return sorted(pairs.items())
 
-    async def sync_secrets_to_encrypted(self) -> list[str]:
-        """Encrypt all existing plain secret files to .enc.yaml/.enc.json.
+    async def sync_secrets_to_encrypted(
+        self, plain_paths: Sequence[str] | None = None
+    ) -> list[str]:
+        """Encrypt plain secret files to .enc.yaml/.enc.json.
+
+        Args:
+            plain_paths: Repository-relative plain secrets to encrypt; None
+                encrypts every configured secret that exists.
 
         Returns list of encrypted relative filepaths that were processed.
-        Path.glob() is blocking I/O and must run in an executor thread.
         """
         # Ensure .gitignore does not ignore .enc.* files
         await self.ensure_sops_gitignore()
 
-        plain_files = await asyncio.to_thread(self.resolve_plain_secret_files)
+        plain_files = (
+            plain_paths
+            if plain_paths is not None
+            else await asyncio.to_thread(self.resolve_plain_secret_files)
+        )
         processed: list[str] = []
         for rel_path in plain_files:
             try:

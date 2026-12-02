@@ -1369,13 +1369,7 @@ class GitManager:
         if tracked:
             raise TrackedPlaintextSecretError(tracked)
 
-        try:
-            await self._sops_manager.sync_secrets_to_encrypted()
-            plain_paths = await asyncio.to_thread(
-                self._sops_manager.resolve_plain_secret_files
-            )
-        except (SopsError, OSError) as err:
-            raise SecretsError(f"Could not encrypt secrets: {err}") from err
+        plain_paths = await self._encrypt_plain_secrets()
 
         unignored = [
             path for path in plain_paths if not await self._is_path_ignored(path)
@@ -1407,6 +1401,34 @@ class GitManager:
                 + ". Remove the .gitignore rule that re-includes them "
                 "(a pattern starting with '!')."
             )
+
+    async def _encrypt_plain_secrets(self) -> list[str]:
+        """Encrypt changed plain secrets and return every plain secret path.
+
+        A secret whose sidecar Git ignores, such as one inside an ignored
+        custom_components/ directory, is not encrypted: its sidecar could
+        never be committed. Its plaintext is still checked like any other.
+
+        Raises:
+            SecretsError: If a secret cannot be found or encrypted.
+        """
+        try:
+            # Sidecars must be unignored before checking which ones Git ignores.
+            await self._sops_manager.ensure_sops_gitignore()
+            plain_paths = await asyncio.to_thread(
+                self._sops_manager.resolve_plain_secret_files
+            )
+            to_encrypt = [
+                path
+                for path in plain_paths
+                if not await self._is_path_ignored(
+                    self._sops_manager.get_encrypted_relative_path(path)
+                )
+            ]
+            await self._sops_manager.sync_secrets_to_encrypted(to_encrypt)
+        except (SopsError, OSError) as err:
+            raise SecretsError(f"Could not encrypt secrets: {err}") from err
+        return plain_paths
 
     async def _assert_no_plain_secrets_staged(self) -> None:
         """Unstage plaintext secrets that staging added to the index.
@@ -2034,12 +2056,7 @@ class GitManager:
                 # Without a backup commit the edit lives in the sidecar: Git
                 # refuses a merge that would overwrite it, or decrypting the
                 # merged sidecar brings it back.
-                try:
-                    await self._sops_manager.sync_secrets_to_encrypted()
-                except (SopsError, OSError) as err:
-                    raise SecretsError(
-                        f"Could not encrypt secrets: {err}"
-                    ) from err
+                await self._encrypt_plain_secrets()
 
         # Get commit count before pull
         try:
