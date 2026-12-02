@@ -2054,7 +2054,10 @@ class GitManager:
         pre_pull_head = await self.get_head_sha()
 
         branch = await self._run_git("rev-parse", "--abbrev-ref", "HEAD")
-        rollback_backup = plain_secrets_backup
+        # Plaintext secrets are put back only if the merge or the decryption
+        # may have changed them. A pull that failed before merging, such as
+        # one that could not reach the remote, leaves them alone.
+        rollback_backup: dict[str, bytes | None] | None = None
         try:
             try:
                 # Select merge semantics explicitly. Modern Git refuses divergent
@@ -2074,6 +2077,10 @@ class GitManager:
                 # A failed merge can leave MERGE_HEAD, conflict markers, and an
                 # unmerged index behind. Abort best-effort before surfacing the
                 # original pull error; for failures before a merge this is a no-op.
+                if plain_secrets_backup is not None and await self._run_git(
+                    "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False
+                ):
+                    rollback_backup = plain_secrets_backup
                 await self._run_git("merge", "--abort", check=False)
                 raise
 
@@ -2089,6 +2096,7 @@ class GitManager:
             if plain_secrets_backup is not None and (
                 pulled > 0 or await self.get_head_sha() != pre_pull_head
             ):
+                rollback_backup = plain_secrets_backup
                 rollback_backup = await self._with_merged_sidecar_targets(
                     plain_secrets_backup
                 )

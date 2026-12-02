@@ -1503,7 +1503,8 @@ class SopsManager:
     ) -> None:
         """Restore plain secret files from a previous backup snapshot.
 
-        Restored files are written with mode 0600. The hash cache needs no
+        Only files whose content differs are written; an existing file keeps
+        its permissions and a new one gets mode 0600. The hash cache needs no
         reset: its entries name the sidecar content they belong to, so a
         restored edit still differs from the reset sidecar. Nothing is written
         or deleted through a symlink. A failure never stops the remaining files
@@ -1524,9 +1525,17 @@ class SopsManager:
                 if content is None:
                     if plain_file.is_file():
                         plain_file.unlink()
-                else:
-                    plain_file.parent.mkdir(parents=True, exist_ok=True)
-                    self._replace_with_private_file(plain_file, content)
+                    continue
+                try:
+                    current_mode = plain_file.stat().st_mode
+                    if plain_file.read_bytes() == content:
+                        continue
+                except FileNotFoundError:
+                    current_mode = None
+                plain_file.parent.mkdir(parents=True, exist_ok=True)
+                self._replace_with_private_file(plain_file, content)
+                if current_mode is not None:
+                    plain_file.chmod(stat.S_IMODE(current_mode))
             except (OSError, SopsError) as err:
                 failures.append(f"'{plain_rel}' ({err})")
 
