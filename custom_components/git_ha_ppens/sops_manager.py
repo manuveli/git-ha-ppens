@@ -601,18 +601,19 @@ class SopsManager:
         """Replace the instance's age key and revoke the old recipient.
 
         The recipient of the current key is replaced in every creation rule of
-        .sops.yaml and all sidecars of configured secrets are encrypted again.
-        Local plaintext files are the source and are never overwritten; a
-        missing one is first decrypted with the current key. The instance
-        switches to the new key only after every sidecar was verified. On
-        failure .sops.yaml and the sidecars are restored.
+        .sops.yaml and in every sidecar of the configured secrets. Each sidecar
+        is rotated by SOPS from its own content: plaintext files are neither
+        read nor written. Modification times and the hash cache are kept, so
+        pending plaintext edits stay pending. The instance switches to the new
+        key only after every sidecar was verified. On failure .sops.yaml and
+        the sidecars are restored.
 
-        Returns the re-encrypted sidecar paths.
+        Returns the rotated sidecar paths.
 
         Raises:
             SopsConfigError: If the new credentials, .sops.yaml or a sidecar
                 do not allow a complete rotation.
-            SopsError: If decryption, encryption or writing fails.
+            SopsError: If SOPS or writing fails.
         """
         new_key = new_key.strip()
         new_recipient = new_recipient.strip()
@@ -625,7 +626,16 @@ class SopsManager:
             if old_recipient == new_recipient:
                 raise SopsConfigError("The new age key is the same as the current one.")
 
-            sidecars = await asyncio.to_thread(self._find_sidecars_to_rotate)
+            pairs, linked = await asyncio.to_thread(
+                self._find_sidecars, self._secrets_files
+            )
+            if linked:
+                raise SopsConfigError(
+                    "Cannot rotate: these encrypted files are reached through a "
+                    f"symlink: {', '.join(linked)}"
+                )
+            sidecars = sorted(pairs)
+
             config_path = self._repo_path / ".sops.yaml"
             if config_path.is_symlink():
                 raise SopsConfigError("Cannot rotate: .sops.yaml is a symlink.")
@@ -642,96 +652,73 @@ class SopsManager:
             originals = self._snapshot_files(
                 [*sidecars, *([".sops.yaml"] if config_path.is_file() else [])]
             )
-            previous_hashes = dict(self._plain_hashes)
-            created: dict[str, bytes] = {}
-            new_hashes: dict[str, str] = {}
             try:
-                for enc_rel, plain_rel in sidecars.items():
-                    plain_file = self._repo_path / plain_rel
-                    if not plain_file.exists():
-                        await self.decrypt_file(enc_rel, plain_rel)
-                        created[plain_rel] = plain_file.read_bytes()
-
                 if new_config is not None:
                     self._write_with_mode(
                         config_path,
                         new_config.encode("utf-8"),
                         originals[".sops.yaml"][1].st_mode,
                     )
-
-                for enc_rel, plain_rel in sidecars.items():
-                    content = (self._repo_path / plain_rel).read_bytes()
-                    await self._write_sidecar(plain_rel, self._repo_path / enc_rel)
+                for enc_rel in sidecars:
+                    await self._rotate_sidecar(
+                        enc_rel, old_recipient, new_recipient, originals[enc_rel]
+                    )
                     self._check_sidecar_recipients(enc_rel, old_recipient, new_recipient)
-                    new_hashes[plain_rel] = hashlib.sha256(content).hexdigest()
             except BaseException as err:
-                self._undo_rotation(originals, created, previous_hashes, err)
+                self._undo_rotation(originals, err)
                 if isinstance(err, OSError):
                     raise SopsError(f"Key rotation failed: {err}") from err
                 raise
 
             self._age_key = new_key
             self._age_recipient = new_recipient
-            self._plain_hashes.update(new_hashes)
-            self._save_cached_hashes()
-            _LOGGER.info("Rotated the age key; re-encrypted %s", list(sidecars))
-            return list(sidecars)
+            _LOGGER.info("Rotated the age key of: %s", sidecars)
+            return sidecars
 
-    def _find_sidecars_to_rotate(self) -> dict[str, str]:
-        """Map every sidecar of a configured secret to its plain path.
+    async def _rotate_sidecar(
+        self,
+        enc_relative_path: str,
+        old_recipient: str,
+        new_recipient: str,
+        original: tuple[bytes, os.stat_result],
+    ) -> None:
+        """Let SOPS swap the recipients and data key of one sidecar.
 
-        A sidecar belongs to the configured secrets if a pattern matches its
-        encrypted name or one of the plain names it can stand for.
+        The sidecar is replaced atomically and keeps its format, permissions
+        and modification time.
 
         Raises:
-            SopsConfigError: If a sidecar or its plaintext is reached through
-                a symlink, or a plain secret is an unsupported symlink.
+            SopsError: If SOPS fails.
+            OSError: If the sidecar cannot be replaced.
         """
-        found: dict[str, str] = {}
+        content, info = original
+        enc_file = self._repo_path / enc_relative_path
+        file_format = "json" if self._is_json_envelope(enc_relative_path) else "yaml"
+        temp_file = self._temp_path(enc_file.name)
 
-        def _sidecars_matching(pattern: str) -> list[str]:
-            return [
-                path.relative_to(self._repo_path).as_posix()
-                for path in self._safe_glob(
-                    self._repo_path, pattern, include_outside=True
-                )
-                if path.is_file()
+        args = ["--rotate"]
+        # SOPS would list an already present recipient twice
+        if new_recipient.encode() not in content:
+            args.extend(["--add-age", new_recipient])
+        args.extend(
+            [
+                "--rm-age", old_recipient,
+                "--input-type", file_format,
+                "--output-type", file_format,
+                "--output", str(temp_file),
+                str(enc_file),
             ]
-
-        for suffix in (".enc.yaml", ".enc.yml", ".enc.json"):
-            for enc_rel in _sidecars_matching(f"**/*{suffix}"):
-                base = enc_rel[: -len(suffix)]
-                for plain_rel in (base + suffix[len(".enc") :], base):
-                    if (
-                        self.get_encrypted_relative_path(plain_rel) == enc_rel
-                        and self.is_plain_secret_path(plain_rel)
-                    ):
-                        found[enc_rel] = plain_rel
-                        break
-
-        for pattern in self._secrets_files:
-            for enc_rel in _sidecars_matching(self.get_encrypted_relative_path(pattern)):
-                if not enc_rel.startswith((".git", ".storage")):
-                    found[enc_rel] = self._plain_path_for_pattern(enc_rel, pattern)
-
-        # An existing plaintext settles which name a sidecar stands for
-        for plain_rel in self.resolve_plain_secret_files():
-            enc_rel = self.get_encrypted_relative_path(plain_rel)
-            if (self._repo_path / enc_rel).is_file():
-                found[enc_rel] = plain_rel
-
-        linked = sorted(
-            enc_rel
-            for enc_rel, plain_rel in found.items()
-            if self._is_reached_through_symlink(enc_rel)
-            or self._is_reached_through_symlink(plain_rel)
         )
-        if linked:
-            raise SopsConfigError(
-                "Cannot rotate: these encrypted files or their plaintexts are "
-                f"reached through a symlink: {', '.join(linked)}"
-            )
-        return dict(sorted(found.items()))
+
+        bin_path = await self.get_binary_path()
+        try:
+            await self._run_sops_cmd(bin_path, *args)
+            temp_file.chmod(stat.S_IMODE(info.st_mode))
+            os.utime(temp_file, ns=(info.st_atime_ns, info.st_mtime_ns))
+            temp_file.replace(enc_file)
+        finally:
+            with contextlib.suppress(OSError):
+                temp_file.unlink(missing_ok=True)
 
     @staticmethod
     def _replace_config_recipient(
@@ -791,39 +778,15 @@ class SopsManager:
     def _check_sidecar_recipients(
         self, enc_relative_path: str, old_recipient: str, new_recipient: str
     ) -> None:
-        """Verify a sidecar's metadata names the new and not the old recipient.
+        """Verify a sidecar names the new and no longer the old recipient.
 
         Raises:
             SopsConfigError: If the recipients are not as expected.
         """
         text = (self._repo_path / enc_relative_path).read_text(encoding="utf-8")
-        try:
-            # SOPS may write a JSON envelope into a .yaml file, indented with tabs
-            try:
-                document = json.loads(text)
-            except json.JSONDecodeError:
-                document = yaml.safe_load(text)
-            metadata = document["sops"]
-        except (yaml.YAMLError, KeyError, TypeError) as err:
+        if old_recipient in text or new_recipient not in text:
             raise SopsConfigError(
-                f"Cannot read the SOPS metadata of '{enc_relative_path}'."
-            ) from err
-
-        recipients: set[str] = set()
-        pending = [metadata]
-        while pending:
-            node = pending.pop()
-            if isinstance(node, dict):
-                if isinstance(node.get("recipient"), str):
-                    recipients.add(node["recipient"])
-                pending.extend(node.values())
-            elif isinstance(node, list):
-                pending.extend(node)
-
-        if old_recipient in recipients or new_recipient not in recipients:
-            raise SopsConfigError(
-                f"'{enc_relative_path}' was not re-encrypted for the new recipient "
-                "in place of the old one. Check the creation rules in .sops.yaml."
+                f"'{enc_relative_path}' was not rotated to the new recipient."
             )
 
     def _snapshot_files(
@@ -847,15 +810,12 @@ class SopsManager:
     def _undo_rotation(
         self,
         originals: Mapping[str, tuple[bytes, os.stat_result]],
-        created: Mapping[str, bytes],
-        previous_hashes: dict[str, str],
         cause: BaseException,
     ) -> None:
-        """Put the repository back as it was before a failed rotation.
+        """Put .sops.yaml and the sidecars back as they were before a rotation.
 
-        Plaintexts created by the rotation are removed again unless they were
-        edited meanwhile. Restored files keep their modification time, which
-        encrypt_file() may compare with the plaintext's.
+        Restored files keep their modification time, which encrypt_file() may
+        compare with the plaintext's.
 
         Raises:
             SopsError: After all files were tried, naming every file that
@@ -872,16 +832,6 @@ class SopsManager:
             except (OSError, SopsError) as err:
                 failures.append(f"'{rel}' ({err})")
 
-        for rel, content in created.items():
-            path = self._repo_path / rel
-            try:
-                if path.is_file() and path.read_bytes() == content:
-                    path.unlink()
-            except OSError as err:
-                failures.append(f"'{rel}' ({err})")
-
-        self._plain_hashes = previous_hashes
-        self._save_cached_hashes()
         if failures:
             message = (
                 f"Key rotation failed ({self._redact_output(str(cause))}) and these "
@@ -1132,25 +1082,12 @@ class SopsManager:
                 except OSError:
                     pass
 
+        temp_enc = self._temp_path(enc_file.name)
+
         # Ensure .sops.yaml exists if recipient is known
         if self._age_recipient:
             await self.ensure_sops_config(self._age_recipient)
 
-        await self._write_sidecar(plain_relative_path, enc_file)
-        self._plain_hashes[plain_relative_path] = current_hash
-        self._save_cached_hashes()
-        _LOGGER.info("Encrypted %s -> %s", plain_relative_path, target_rel)
-        return True
-
-    async def _write_sidecar(self, plain_relative_path: str, enc_file: Path) -> None:
-        """Encrypt a plain secret and atomically replace its sidecar.
-
-        Raises:
-            SopsEncryptionError: If SOPS fails or the sidecar cannot be replaced.
-            SopsConfigError: If neither .sops.yaml nor a recipient exists.
-        """
-        plain_file = self._repo_path / plain_relative_path
-        temp_enc = self._temp_path(enc_file.name)
         bin_path = await self.get_binary_path()
         enc_file.parent.mkdir(parents=True, exist_ok=True)
 
@@ -1182,13 +1119,19 @@ class SopsManager:
 
             # Atomically replace destination
             temp_enc.replace(enc_file)
+            self._plain_hashes[plain_relative_path] = current_hash
+            self._save_cached_hashes()
+            _LOGGER.info("Encrypted %s -> %s", plain_relative_path, target_rel)
+            return True
         except Exception as err:
+            if temp_enc.exists():
+                try:
+                    temp_enc.unlink()
+                except OSError:
+                    pass
             raise SopsEncryptionError(
                 f"Failed to encrypt '{plain_relative_path}': {self._redact_output(str(err))}"
             ) from err
-        finally:
-            with contextlib.suppress(OSError):
-                temp_enc.unlink(missing_ok=True)
 
     async def decrypt_file(
         self,
@@ -1314,17 +1257,13 @@ class SopsManager:
             ) from err
 
     @staticmethod
-    def _safe_glob(
-        root: Path, pat: str, include_outside: bool = False
-    ) -> list[Path]:
+    def _safe_glob(root: Path, pat: str) -> list[Path]:
         """Glob paths case-insensitively with backward-compatible fallback.
 
         Rejects any pattern containing a '..' path segment and drops any
         glob result that resolves outside ``root``, so a malicious or
         misconfigured pattern (e.g. from the encrypt/decrypt service call)
-        cannot read or write files outside the repository. ``include_outside``
-        keeps such results, for callers that must report them without
-        accessing them.
+        cannot read or write files outside the repository.
         """
         cleaned = pat.lstrip("/")
         if any(part == ".." for part in cleaned.split("/")):
@@ -1344,9 +1283,6 @@ class SopsManager:
                 for p in root.rglob("*")
                 if regex.match(p.relative_to(root).as_posix())
             ]
-
-        if include_outside:
-            return results
 
         root_resolved = root.resolve()
         safe_results = []
@@ -1454,29 +1390,97 @@ class SopsManager:
 
         return sorted(found)
 
-    def _plain_path_for_pattern(self, enc_rel: str, pattern: str) -> str:
-        """Map an encrypted sidecar back to its plain path using its pattern.
+    def _is_json_envelope(self, enc_relative_path: str) -> bool:
+        """Return whether a sidecar is written as JSON, whatever its name."""
+        try:
+            content = (self._repo_path / enc_relative_path).read_bytes()
+        except OSError:
+            return False
+        return content.lstrip().startswith(b"{")
+
+    def _matching_plain_path(self, enc_rel: str, pattern: str) -> str | None:
+        """Return the plain name matching ``pattern`` that a sidecar stands for.
 
         ``get_encrypted_relative_path`` is not injective: ``k.pem`` and
         ``k.pem.yaml`` both become ``k.pem.enc.yaml``. Reversing the name
         without context guesses wrong for extensions it does not know, which
         would decrypt a secret to an unexpected filename that no ignore rule
-        covers. The configured pattern that matched the sidecar tells us
-        which original name is the intended one.
+        covers. The pattern tells which original name is intended. If it
+        matches both, the envelope decides: SOPS writes JSON for content that
+        is neither YAML nor JSON, which was encrypted from the name without
+        the added extension.
         """
         lower = enc_rel.lower()
+        regex = _glob_to_regex(pattern)
         for suffix in (".enc.yaml", ".enc.yml", ".enc.json"):
-            if lower.endswith(suffix):
-                base = enc_rel[: -len(suffix)]
-                regex = _glob_to_regex(pattern)
-                for candidate in (base + suffix[len(".enc") :], base):
-                    if (
-                        self.get_encrypted_relative_path(candidate) == enc_rel
-                        and regex.match(candidate)
-                    ):
-                        return candidate
-                break
-        return self.get_plain_relative_path(enc_rel)
+            if not lower.endswith(suffix):
+                continue
+            base = enc_rel[: -len(suffix)]
+            candidates = [
+                candidate
+                for candidate in (base + suffix[len(".enc") :], base)
+                if self.get_encrypted_relative_path(candidate) == enc_rel
+                and regex.match(candidate)
+            ]
+            if len(candidates) == 2 and self._is_json_envelope(enc_rel):
+                return base
+            return candidates[0] if candidates else None
+        return None
+
+    def _find_sidecars(
+        self, patterns: Sequence[str]
+    ) -> tuple[dict[str, str], list[str]]:
+        """Find the sidecars belonging to secret files or patterns.
+
+        A sidecar belongs to a pattern that matches its own name or a plain
+        name it can stand for.
+
+        Returns the plain path of each sidecar, and the sidecars that are left
+        out because they are reached through a symlink.
+        """
+        pairs: dict[str, str] = {}
+        patterns = [
+            pattern.strip()
+            for pattern in patterns
+            if pattern.strip() and not pattern.strip().startswith("#")
+        ]
+
+        def _sidecars_matching(glob_pattern: str) -> list[str]:
+            found: list[str] = []
+            for path in self._safe_glob(self._repo_path, glob_pattern):
+                if not path.is_file():
+                    continue
+                try:
+                    enc_rel = str(path.relative_to(self._repo_path))
+                except ValueError:
+                    continue
+                if not enc_rel.startswith((".git", ".storage")):
+                    found.append(enc_rel)
+            return found
+
+        for pattern in patterns:
+            for enc_rel in _sidecars_matching(self.get_encrypted_relative_path(pattern)):
+                pairs[enc_rel] = self._matching_plain_path(
+                    enc_rel, pattern
+                ) or self.get_plain_relative_path(enc_rel)
+
+        # Wildcard and extensionless patterns do not name every sidecar suffix
+        for suffix in (".enc.yaml", ".enc.yml", ".enc.json"):
+            for enc_rel in _sidecars_matching(f"**/*{suffix}"):
+                if enc_rel in pairs:
+                    continue
+                for pattern in patterns:
+                    plain_rel = self._matching_plain_path(enc_rel, pattern)
+                    if plain_rel and not self._is_excluded_secret_path(plain_rel):
+                        pairs[enc_rel] = plain_rel
+                        break
+
+        linked = sorted(
+            enc_rel for enc_rel in pairs if self._is_reached_through_symlink(enc_rel)
+        )
+        for enc_rel in linked:
+            del pairs[enc_rel]
+        return pairs, linked
 
     def resolve_encrypted_secret_files(
         self, files: Sequence[str] | None = None
@@ -1497,32 +1501,11 @@ class SopsManager:
 
         Returns a list of tuples: (enc_relative_path, plain_relative_path).
         """
-        pairs: dict[str, str] = {}
-        linked: set[str] = set()
-        patterns = files if files is not None else self._secrets_files
-
-        for pattern in patterns:
-            pattern = pattern.strip()
-            if not pattern or pattern.startswith("#"):
-                continue
-            enc_pattern = self.get_encrypted_relative_path(pattern)
-            paths = self._safe_glob(self._repo_path, enc_pattern)
-            for path in paths:
-                if path.is_file():
-                    try:
-                        enc_rel = str(path.relative_to(self._repo_path))
-                    except ValueError:
-                        continue
-                    if enc_rel.startswith((".git", ".storage")):
-                        continue
-                    if self._is_reached_through_symlink(enc_rel):
-                        linked.add(enc_rel)
-                        continue
-                    pairs[enc_rel] = self._plain_path_for_pattern(enc_rel, pattern)
-
-        for enc_rel in sorted(linked):
+        pairs, linked = self._find_sidecars(
+            files if files is not None else self._secrets_files
+        )
+        for enc_rel in linked:
             _LOGGER.warning("Ignoring '%s': it is reached through a symlink", enc_rel)
-
         return sorted(pairs.items())
 
     async def sync_secrets_to_encrypted(
