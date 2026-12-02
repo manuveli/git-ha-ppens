@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import hashlib
 import json
 import logging
@@ -17,7 +18,7 @@ import re
 import secrets
 import shutil
 import stat
-from typing import Final, Mapping, Sequence
+from typing import Callable, Final, Mapping, Sequence, TypeVar
 
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -29,6 +30,8 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
 
 
 # BIP173 Bech32 character set
@@ -264,6 +267,38 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
     return re.compile("".join(out) + r"\Z", re.IGNORECASE)
 
 
+def _read_if_file(path: Path) -> bytes | None:
+    """Return a file's content, or None if it is not a regular file."""
+    return path.read_bytes() if path.is_file() else None
+
+
+def _remove_temp_file(path: Path) -> None:
+    """Delete a temporary file if it exists, ignoring failures."""
+    with contextlib.suppress(OSError):
+        path.unlink(missing_ok=True)
+
+
+async def _run_in_thread_to_completion(func: Callable[[], _T]) -> _T:
+    """Run ``func`` in a worker thread and wait for it even if cancelled.
+
+    A write must be finished before a caller's rollback or the next holder
+    of a lock looks at the file, as it was when it ran on the event loop. A
+    cancellation that arrives meanwhile is raised once ``func`` has
+    returned; an error ``func`` raises wins.
+    """
+    future = asyncio.ensure_future(asyncio.to_thread(func))
+    cancelled: asyncio.CancelledError | None = None
+    while not future.done():
+        try:
+            await asyncio.shield(future)
+        except asyncio.CancelledError as err:
+            cancelled = err
+    result = future.result()
+    if cancelled is not None:
+        raise cancelled
+    return result
+
+
 # --- SOPS Manager Class ---
 
 
@@ -307,7 +342,9 @@ class SopsManager:
 
     async def get_binary_path(self) -> Path:
         """Get or discover the SOPS binary path."""
-        if self._cached_binary_path and self._cached_binary_path.is_file():
+        if self._cached_binary_path and await asyncio.to_thread(
+            self._cached_binary_path.is_file
+        ):
             return self._cached_binary_path
 
         self._cached_binary_path = await asyncio.to_thread(
@@ -400,6 +437,10 @@ class SopsManager:
         If it exists and the recipient is not referenced in the existing file,
         it appends the recipient without destroying existing multi-recipient rules.
         """
+        return await asyncio.to_thread(self._ensure_sops_config_sync)
+
+    def _ensure_sops_config_sync(self) -> bool:
+        """Do the work of ensure_sops_config(); runs in a worker thread."""
         config_path = self._repo_path / ".sops.yaml"
         recipient = self._age_recipient
         if not recipient:
@@ -407,15 +448,13 @@ class SopsManager:
 
         # Read existing file to check whether recipient is already present
         if config_path.is_file():
-            existing = await asyncio.to_thread(
-                config_path.read_text, encoding="utf-8"
-            )
+            existing = config_path.read_text(encoding="utf-8")
             if recipient in existing:
                 return False  # Already correctly configured
 
             # Try to safely parse and append recipient without destroying existing configuration
             try:
-                parsed = await asyncio.to_thread(yaml.safe_load, existing)
+                parsed = yaml.safe_load(existing)
             except yaml.YAMLError as err:
                 _LOGGER.warning(
                     "Could not append recipient to existing .sops.yaml because it is "
@@ -439,10 +478,8 @@ class SopsManager:
                 else:
                     first_rule["age"] = recipient
 
-                updated = await asyncio.to_thread(
-                    yaml.safe_dump, parsed, sort_keys=False
-                )
-                await asyncio.to_thread(config_path.write_text, updated, encoding="utf-8")
+                updated = yaml.safe_dump(parsed, sort_keys=False)
+                config_path.write_text(updated, encoding="utf-8")
                 _LOGGER.info(
                     "Appended age recipient %s to existing .sops.yaml",
                     recipient,
@@ -472,7 +509,7 @@ class SopsManager:
             "  - path_regex: .*\n"
             f"    age: >-\n      {recipient}\n"
         )
-        await asyncio.to_thread(config_path.write_text, content, encoding="utf-8")
+        config_path.write_text(content, encoding="utf-8")
         _LOGGER.info(
             "Wrote .sops.yaml for age recipient %s", recipient
         )
@@ -518,35 +555,32 @@ class SopsManager:
             sidecars = sorted(pairs)
 
             config_path = self._repo_path / ".sops.yaml"
-            if config_path.is_symlink():
-                raise SopsConfigError("Cannot rotate: .sops.yaml is a symlink.")
-            new_config: str | None = None
-            if config_path.is_file():
-                new_config = self._replace_config_recipient(
-                    config_path.read_text(encoding="utf-8"),
-                    old_recipient,
-                    new_recipient,
-                )
-            elif sidecars:
-                raise SopsConfigError("Cannot rotate: .sops.yaml is missing.")
-
-            originals = self._snapshot_files(
-                [*sidecars, *([".sops.yaml"] if config_path.is_file() else [])]
+            new_config, originals = await asyncio.to_thread(
+                self._prepare_rotation, sidecars, old_recipient, new_recipient
             )
             try:
                 if new_config is not None:
-                    self._write_with_mode(
-                        config_path,
-                        new_config.encode("utf-8"),
-                        originals[".sops.yaml"][1].st_mode,
+                    await _run_in_thread_to_completion(
+                        lambda: self._write_with_mode(
+                            config_path,
+                            new_config.encode("utf-8"),
+                            originals[".sops.yaml"][1].st_mode,
+                        )
                     )
                 for enc_rel in sidecars:
                     await self._rotate_sidecar(
                         enc_rel, old_recipient, new_recipient, originals[enc_rel]
                     )
-                    self._check_sidecar_recipients(enc_rel, old_recipient, new_recipient)
+                    await asyncio.to_thread(
+                        self._check_sidecar_recipients,
+                        enc_rel,
+                        old_recipient,
+                        new_recipient,
+                    )
             except BaseException as err:
-                self._undo_rotation(originals, err)
+                await _run_in_thread_to_completion(
+                    functools.partial(self._undo_rotation, originals, err)
+                )
                 if isinstance(err, OSError):
                     raise SopsError(f"Key rotation failed: {err}") from err
                 raise
@@ -555,6 +589,33 @@ class SopsManager:
             self._age_recipient = new_recipient
             _LOGGER.info("Rotated the age key of: %s", sidecars)
             return sidecars
+
+    def _prepare_rotation(
+        self, sidecars: Sequence[str], old_recipient: str, new_recipient: str
+    ) -> tuple[str | None, dict[str, tuple[bytes, os.stat_result]]]:
+        """Return the rotated .sops.yaml content and a snapshot to undo with.
+
+        Raises:
+            SopsConfigError: If .sops.yaml does not allow a rotation.
+            SopsError: If a file cannot be read.
+        """
+        config_path = self._repo_path / ".sops.yaml"
+        if config_path.is_symlink():
+            raise SopsConfigError("Cannot rotate: .sops.yaml is a symlink.")
+        new_config: str | None = None
+        if config_path.is_file():
+            new_config = self._replace_config_recipient(
+                config_path.read_text(encoding="utf-8"),
+                old_recipient,
+                new_recipient,
+            )
+        elif sidecars:
+            raise SopsConfigError("Cannot rotate: .sops.yaml is missing.")
+
+        originals = self._snapshot_files(
+            [*sidecars, *([".sops.yaml"] if config_path.is_file() else [])]
+        )
+        return new_config, originals
 
     async def _rotate_sidecar(
         self,
@@ -574,8 +635,9 @@ class SopsManager:
         """
         content, info = original
         enc_file = self._repo_path / enc_relative_path
-        file_format = "json" if self._is_json_envelope(enc_relative_path) else "yaml"
-        temp_file = self._temp_path(enc_file.name)
+        is_json = await asyncio.to_thread(self._is_json_envelope, enc_relative_path)
+        file_format = "json" if is_json else "yaml"
+        temp_file = await asyncio.to_thread(self._temp_path, enc_file.name)
 
         args = ["--rotate"]
         # SOPS would list an already present recipient twice
@@ -591,14 +653,16 @@ class SopsManager:
             ]
         )
 
+        def _install_sidecar() -> None:
+            temp_file.chmod(stat.S_IMODE(info.st_mode))
+            temp_file.replace(enc_file)
+
         bin_path = await self.get_binary_path()
         try:
             await self._run_sops_cmd(bin_path, *args)
-            temp_file.chmod(stat.S_IMODE(info.st_mode))
-            temp_file.replace(enc_file)
+            await _run_in_thread_to_completion(_install_sidecar)
         finally:
-            with contextlib.suppress(OSError):
-                temp_file.unlink(missing_ok=True)
+            await asyncio.to_thread(_remove_temp_file, temp_file)
 
     @staticmethod
     def _replace_config_recipient(
@@ -770,12 +834,16 @@ class SopsManager:
 
     async def ensure_sops_gitignore(self) -> bool:
         """Ensure that encrypted secret files are never ignored by .gitignore."""
+        return await asyncio.to_thread(self._ensure_sops_gitignore_sync)
+
+    def _ensure_sops_gitignore_sync(self) -> bool:
+        """Do the work of ensure_sops_gitignore(); runs in a worker thread."""
         gitignore_path = self._repo_path / ".gitignore"
         if not gitignore_path.is_file():
             return False
 
         try:
-            content = await asyncio.to_thread(gitignore_path.read_text, encoding="utf-8")
+            content = gitignore_path.read_text(encoding="utf-8")
         except OSError:
             return False
 
@@ -789,7 +857,7 @@ class SopsManager:
             content += "\n"
         content += "\n# Allow SOPS encrypted secrets files\n"
         content += "\n".join(missing) + "\n"
-        await asyncio.to_thread(gitignore_path.write_text, content, encoding="utf-8")
+        gitignore_path.write_text(content, encoding="utf-8")
         _LOGGER.info("Appended SOPS unignore patterns to .gitignore: %s", missing)
         return True
 
@@ -928,22 +996,22 @@ class SopsManager:
     async def _encrypt_if_changed(self, plain_relative_path: str) -> bool:
         """Do the work of encrypt_file(); the encryption lock must be held."""
         plain_file = self._repo_path / plain_relative_path
-        if not plain_file.is_file():
-            return False
-
         target_rel = self.get_encrypted_relative_path(plain_relative_path)
         enc_file = self._repo_path / target_rel
 
+        def _read_secret_and_sidecar() -> tuple[bytes, bytes | None] | None:
+            if not plain_file.is_file():
+                return None
+            return plain_file.read_bytes(), _read_if_file(enc_file)
+
         try:
-            content_bytes = await asyncio.to_thread(plain_file.read_bytes)
-            sidecar_bytes = (
-                await asyncio.to_thread(enc_file.read_bytes)
-                if enc_file.is_file()
-                else None
-            )
+            contents = await asyncio.to_thread(_read_secret_and_sidecar)
         except OSError as err:
             _LOGGER.warning("Could not read secret file '%s': %s", plain_relative_path, err)
             return False
+        if contents is None:
+            return False
+        content_bytes, sidecar_bytes = contents
 
         if sidecar_bytes is None and await self._is_empty_yaml(
             plain_relative_path, content_bytes
@@ -961,14 +1029,20 @@ class SopsManager:
             await self._record_hashes(plain_relative_path, content_bytes, sidecar_bytes)
             return False
 
-        temp_enc = self._temp_path(enc_file.name)
+        temp_enc = await asyncio.to_thread(self._temp_path, enc_file.name)
 
         # Ensure .sops.yaml exists if recipient is known
         if self._age_recipient:
             await self.ensure_sops_config()
 
         bin_path = await self.get_binary_path()
-        enc_file.parent.mkdir(parents=True, exist_ok=True)
+
+        def _prepare_output() -> bool:
+            """Create the sidecar's directory; return whether .sops.yaml exists."""
+            enc_file.parent.mkdir(parents=True, exist_ok=True)
+            return (self._repo_path / ".sops.yaml").is_file()
+
+        sops_config_exists = await asyncio.to_thread(_prepare_output)
 
         # Tell SOPS how to parse the plaintext instead of letting it guess from
         # an extension it may not recognise, such as .txt, .pem or .conf.
@@ -988,7 +1062,6 @@ class SopsManager:
         # If .sops.yaml exists in repo, do NOT pass --age so SOPS uses the creation_rules
         # in .sops.yaml (enabling multi-recipient & team sharing).
         # Only pass --age as a fallback if .sops.yaml is absent.
-        sops_config_exists = (self._repo_path / ".sops.yaml").is_file()
         if not sops_config_exists:
             if self._age_recipient:
                 args.extend(["--age", self._age_recipient])
@@ -999,19 +1072,18 @@ class SopsManager:
 
         args.extend(["--output", str(temp_enc), str(plain_file)])
 
-        try:
-            await self._run_sops_cmd(bin_path, *args)
+        def _install_sidecar() -> bytes:
             if not temp_enc.is_file():
                 raise SopsEncryptionError(f"SOPS did not produce output at {temp_enc}")
-
             new_sidecar = temp_enc.read_bytes()
             temp_enc.replace(enc_file)
+            return new_sidecar
+
+        try:
+            await self._run_sops_cmd(bin_path, *args)
+            new_sidecar = await _run_in_thread_to_completion(_install_sidecar)
         except Exception as err:
-            if temp_enc.exists():
-                try:
-                    temp_enc.unlink()
-                except OSError:
-                    pass
+            await asyncio.to_thread(_remove_temp_file, temp_enc)
             raise SopsEncryptionError(
                 f"Failed to encrypt '{plain_relative_path}': {self._redact_output(str(err))}"
             ) from err
@@ -1085,7 +1157,7 @@ class SopsManager:
                 or the sidecar or plaintext path is reached through a symlink.
         """
         enc_file = self._repo_path / enc_relative_path
-        if not enc_file.is_file():
+        if not await asyncio.to_thread(enc_file.is_file):
             return False
 
         if not self._age_key:
@@ -1095,23 +1167,21 @@ class SopsManager:
 
         target_rel = plain_relative_path or self.get_plain_relative_path(enc_relative_path)
         plain_file = self._repo_path / target_rel
-        for rel_path in (enc_relative_path, target_rel):
-            if self._is_reached_through_symlink(rel_path):
-                raise SopsDecryptionError(
-                    f"Refusing to decrypt: '{rel_path}' is reached through a symlink."
-                )
 
-        try:
-            sidecar_bytes = await asyncio.to_thread(enc_file.read_bytes)
-            current = (
-                await asyncio.to_thread(plain_file.read_bytes)
-                if plain_file.is_file()
-                else None
-            )
-        except OSError as err:
-            raise SopsDecryptionError(
-                f"Could not read '{enc_relative_path}' or '{target_rel}': {err}"
-            ) from err
+        def _read_sidecar_and_secret() -> tuple[bytes, bytes | None]:
+            for rel_path in (enc_relative_path, target_rel):
+                if self._is_reached_through_symlink(rel_path):
+                    raise SopsDecryptionError(
+                        f"Refusing to decrypt: '{rel_path}' is reached through a symlink."
+                    )
+            try:
+                return enc_file.read_bytes(), _read_if_file(plain_file)
+            except OSError as err:
+                raise SopsDecryptionError(
+                    f"Could not read '{enc_relative_path}' or '{target_rel}': {err}"
+                ) from err
+
+        sidecar_bytes, current = await asyncio.to_thread(_read_sidecar_and_secret)
         # Leave a plaintext alone, formatting included, that this very sidecar
         # was encrypted from or decrypted to.
         if current is not None and self._cached_match(
@@ -1122,10 +1192,12 @@ class SopsManager:
         output_bytes = await self._decrypt_content(enc_relative_path, target_rel)
         try:
             if current != output_bytes:
-                plain_file.parent.mkdir(parents=True, exist_ok=True)
-                await asyncio.to_thread(
-                    self._replace_with_private_file, plain_file, output_bytes
-                )
+
+                def _write_secret() -> None:
+                    plain_file.parent.mkdir(parents=True, exist_ok=True)
+                    self._replace_with_private_file(plain_file, output_bytes)
+
+                await _run_in_thread_to_completion(_write_secret)
                 _LOGGER.info("Decrypted %s -> %s", enc_relative_path, target_rel)
         except (OSError, SopsError) as err:
             raise SopsDecryptionError(

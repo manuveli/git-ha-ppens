@@ -1444,8 +1444,8 @@ class GitManager:
             to_encrypt = []
             for path in plain_paths:
                 enc_rel = self._sops_manager.get_encrypted_relative_path(path)
-                if os.path.isfile(
-                    os.path.join(self._repo_path, enc_rel)
+                if await asyncio.to_thread(
+                    os.path.isfile, os.path.join(self._repo_path, enc_rel)
                 ) or not await self._is_path_ignored(enc_rel):
                     to_encrypt.append(path)
             await self._sops_manager.sync_secrets_to_encrypted(to_encrypt)
