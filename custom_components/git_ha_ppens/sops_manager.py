@@ -187,6 +187,27 @@ def validate_age_secret_key(secret_key: str) -> bool:
     return raw is not None and len(raw) == 32
 
 
+def validate_age_recipient(recipient: str) -> bool:
+    """Validate whether an age recipient has valid HRP and checksum."""
+    recipient = recipient.strip()
+    if not recipient.lower().startswith(f"{AGE_RECIPIENT_HRP}1"):
+        return False
+    hrp, data = _bech32_decode(recipient)
+    if hrp is None or data is None or hrp.lower() != AGE_RECIPIENT_HRP:
+        return False
+    raw = _convertbits(data, 5, 8, pad=False)
+    return raw is not None and len(raw) == 32
+
+
+def generate_age_keypair() -> tuple[str, str]:
+    """Generate a new age key pair; return (secret key, recipient)."""
+    raw_private_key = X25519PrivateKey.generate().private_bytes_raw()
+    secret_key = _bech32_encode(
+        AGE_SECRET_KEY_HRP, _convertbits(raw_private_key, 8, 5, pad=True) or []
+    ).upper()
+    return secret_key, age_secret_to_recipient(secret_key)
+
+
 def age_secret_to_recipient(secret_key: str) -> str:
     """Derive the public age recipient from an age secret key."""
     secret_key = secret_key.strip()
@@ -458,6 +479,16 @@ class SopsManager:
             find_sops_binary, self._custom_binary_path
         )
         return self._cached_binary_path
+
+    async def is_ready(self) -> bool:
+        """Return whether a SOPS binary is found and a key and recipient are set."""
+        if not self._age_key or not self._age_recipient:
+            return False
+        try:
+            await self.get_binary_path()
+        except SopsBinaryNotFoundError:
+            return False
+        return True
 
     def _redact_output(self, text: str) -> str:
         """Redact sensitive keys from command output or errors."""
@@ -1883,6 +1914,128 @@ class SopsManager:
                 _LOGGER.error("Could not decrypt secret file '%s': %s", enc_rel, err)
                 raise
         return restored
+
+    async def decrypt_secrets(self, files: Sequence[str] | None = None) -> list[str]:
+        """Decrypt configured secrets from their sidecars on request.
+
+        A plaintext is written only if it is missing or still holds what was
+        last encrypted from or decrypted to it, so an edit that is not
+        encrypted yet is never overwritten. Every plaintext is checked before
+        any is written, in the same worker thread call as the writes.
+
+        Args:
+            files: Repository-relative plain secrets to decrypt; None decrypts
+                every configured secret that has a sidecar.
+
+        Returns the plain paths that were written.
+
+        Raises:
+            SopsConfigError: If no age key is configured.
+            SopsDecryptionError: If a plaintext holds an edit that is not
+                encrypted yet (naming every such file; nothing is written
+                then), or if decrypting or writing fails.
+        """
+        if not self._age_key:
+            raise SopsConfigError("Cannot decrypt: no age secret key is configured.")
+
+        async with self._encryption_lock:
+            pairs = await asyncio.to_thread(self.resolve_encrypted_secret_files)
+            if files is not None:
+                wanted = set(files)
+                pairs = [pair for pair in pairs if pair[1] in wanted]
+
+            def _read_sidecars_and_secrets() -> dict[str, tuple[bytes, bytes | None]]:
+                return {
+                    plain_rel: (
+                        (self._repo_path / enc_rel).read_bytes(),
+                        _read_if_file(self._repo_path / plain_rel),
+                    )
+                    for enc_rel, plain_rel in pairs
+                }
+
+            try:
+                contents = await asyncio.to_thread(_read_sidecars_and_secrets)
+            except OSError as err:
+                raise SopsDecryptionError(f"Could not read secret files: {err}") from err
+
+            outputs: dict[str, bytes] = {}
+            for enc_rel, plain_rel in pairs:
+                sidecar, current = contents[plain_rel]
+                # This very sidecar was encrypted from or decrypted to it.
+                if current is not None and self._cached_match(plain_rel, current, sidecar):
+                    continue
+                outputs[plain_rel] = await self._decrypt_content(enc_rel, plain_rel)
+
+            last_plain_hashes = {
+                plain_rel: entry["plain"]
+                for plain_rel, entry in self._hashes.items()
+                if plain_rel in outputs
+            }
+            written = await _run_in_thread_to_completion(
+                functools.partial(
+                    self._write_unedited_secrets, outputs, last_plain_hashes
+                )
+            )
+            for plain_rel, output in outputs.items():
+                await self._record_hashes(plain_rel, output, contents[plain_rel][0])
+            return written
+
+    def _write_unedited_secrets(
+        self, outputs: Mapping[str, bytes], last_plain_hashes: Mapping[str, str]
+    ) -> list[str]:
+        """Write decrypted secrets unless a plaintext holds an unencrypted edit.
+
+        ``last_plain_hashes`` holds the SHA-256 of what was last encrypted
+        from or decrypted to each plaintext.
+
+        Raises:
+            SopsDecryptionError: Before writing anything if a plaintext differs
+                from both its decrypted content and what was last encrypted
+                from or decrypted to it, or is reached through a symlink; or
+                if writing fails.
+        """
+        to_write: list[str] = []
+        edited: list[str] = []
+        for plain_rel, output in outputs.items():
+            if self._is_reached_through_symlink(plain_rel):
+                raise SopsDecryptionError(
+                    f"Refusing to decrypt: '{plain_rel}' is reached through a symlink."
+                )
+            plain_file = self._repo_path / plain_rel
+            try:
+                current = _read_if_file(plain_file)
+            except OSError as err:
+                raise SopsDecryptionError(
+                    f"Could not read '{plain_rel}': {err}"
+                ) from err
+            if current == output:
+                continue
+            if current is None or (
+                last_plain_hashes.get(plain_rel)
+                == hashlib.sha256(current).hexdigest()
+            ):
+                to_write.append(plain_rel)
+            else:
+                edited.append(plain_rel)
+
+        if edited:
+            raise SopsDecryptionError(
+                "Not decrypting: these secret files hold changes that are not "
+                f"encrypted yet: {', '.join(repr(rel) for rel in edited)}. "
+                "Encrypt or discard the changes first."
+            )
+
+        for plain_rel in to_write:
+            plain_file = self._repo_path / plain_rel
+            try:
+                plain_file.parent.mkdir(parents=True, exist_ok=True)
+                self._replace_with_private_file(plain_file, outputs[plain_rel])
+            except (OSError, SopsError) as err:
+                raise SopsDecryptionError(
+                    f"Failed to write decrypted file '{plain_rel}': {err}"
+                ) from err
+            _LOGGER.info("Decrypted %s", plain_rel)
+        return to_write
 
     def backup_plain_secrets(self) -> dict[str, bytes | None]:
         """Snapshot current contents of all plain secret files for atomic rollback.
