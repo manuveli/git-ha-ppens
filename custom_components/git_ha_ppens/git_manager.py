@@ -462,6 +462,18 @@ class GitManager:
         return self._signing_key_path is not None
 
     @property
+    def sops_enabled(self) -> bool:
+        """Return whether configured secrets are encrypted with SOPS."""
+        return self._sops_manager is not None
+
+    def is_plain_secret_path(self, path: str) -> bool:
+        """Return whether a repo-relative path is a SOPS plaintext secret."""
+        return (
+            self._sops_manager is not None
+            and self._sops_manager.is_plain_secret_path(path)
+        )
+
+    @property
     def signing_failure(self) -> str | None:
         """Return the last commit signing error until a commit succeeds."""
         return self._signing_failure
@@ -1481,7 +1493,7 @@ class GitManager:
             return await asyncio.to_thread(self._sops_manager.backup_plain_secrets)
         except (SopsError, OSError) as err:
             raise SecretsError(
-                f"Could not back up secrets before merging: {err}"
+                f"Could not back up secrets: {err}"
             ) from err
 
     def _plain_secrets_changed_since(
@@ -1540,8 +1552,8 @@ class GitManager:
             }
             if changed:
                 _LOGGER.warning(
-                    "The merge changed plaintext secret file(s) without a "
-                    "sidecar; restoring their local content: %s",
+                    "Restoring the local content of plaintext secret file(s) "
+                    "that were changed without a sidecar: %s",
                     ", ".join(changed),
                 )
                 await asyncio.to_thread(
@@ -1549,7 +1561,7 @@ class GitManager:
                 )
         except (SopsError, OSError) as err:
             raise SecretsError(
-                f"Could not decrypt secrets after merging: {err}"
+                f"Could not decrypt secrets: {err}"
             ) from err
 
     async def _roll_back_merged_secrets(
@@ -2665,7 +2677,11 @@ class GitManager:
             )
             tracked_files.update(path for path in output.split("\x00") if path)
 
-        sorted_files = sorted(tracked_files)
+        # A tracked plaintext secret stays tracked: removing it here would
+        # delete it from other clones without the repair's warning.
+        sorted_files = sorted(
+            path for path in tracked_files if not self.is_plain_secret_path(path)
+        )
         for offset in range(0, len(sorted_files), 100):
             batch = sorted_files[offset : offset + 100]
             await self._run_git(
@@ -2689,10 +2705,21 @@ class GitManager:
 
         Runs 'git rm -r --cached .' followed by 'git add -A'
         to re-apply .gitignore rules to the index.
+
+        With SOPS enabled, a tracked plaintext secret refuses the call, since
+        a new ignore rule would untrack it silently. Other secrets are
+        encrypted and ignored before anything is staged.
+
+        Raises:
+            TrackedPlaintextSecretError: If a plaintext secret is tracked.
+            SecretsError: If SOPS fails or a plaintext secret would be staged.
         """
         await self.assert_repository_layout_safe()
+        await self._protect_sops_plaintext_secrets()
         await self._run_git("rm", "-r", "--cached", ".", check=False)
         await self._run_git("add", "-A")
+        if self._sops_manager is not None:
+            await self._assert_no_plain_secrets_staged()
         _LOGGER.info("Re-applied .gitignore rules to tracked files")
 
     async def scan_for_secrets(self) -> list[dict[str, str]]:

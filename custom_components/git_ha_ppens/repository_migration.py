@@ -647,7 +647,10 @@ async def async_migrate_esphome_repository(
             for _mode, _stage, path in prepared_entries
         ):
             raise RepositoryMigrationError("prepared_index_contains_git_metadata")
-        if _contains_sensitive_paths(prepared_entries):
+        if _contains_sensitive_paths(prepared_entries) or any(
+            git_manager.is_plain_secret_path(path)
+            for _mode, _stage, path in prepared_entries
+        ):
             raise RepositoryMigrationError("prepared_index_contains_sensitive_paths")
 
         await _assert_worktree_paths_safe(
