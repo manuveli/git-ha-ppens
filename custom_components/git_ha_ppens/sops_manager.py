@@ -17,7 +17,6 @@ import re
 import secrets
 import shutil
 import stat
-import time
 from typing import Final, Mapping, Sequence
 
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
@@ -161,30 +160,6 @@ def _bech32_decode(bech: str) -> tuple[str | None, list[int] | None]:
     return (hrp, data[:-6])
 
 
-def generate_age_keypair() -> tuple[str, str]:
-    """Generate a new age keypair (secret key, recipient).
-
-    Returns:
-        tuple[str, str]: (secret_key, recipient)
-            secret_key starts with 'AGE-SECRET-KEY-1...' (uppercase)
-            recipient starts with 'age1...' (lowercase)
-    """
-    raw_priv = secrets.token_bytes(32)
-    raw_pub = _raw_public_key(raw_priv)
-
-    secret_5bit = _convertbits(raw_priv, 8, 5, pad=True)
-    if secret_5bit is None:
-        raise SopsConfigError("Failed to convert private key bits")
-    secret_key = _bech32_encode(AGE_SECRET_KEY_HRP, secret_5bit).upper()
-
-    pub_5bit = _convertbits(raw_pub, 8, 5, pad=True)
-    if pub_5bit is None:
-        raise SopsConfigError("Failed to convert public key bits")
-    recipient = _bech32_encode(AGE_RECIPIENT_HRP, pub_5bit).lower()
-
-    return secret_key, recipient
-
-
 def validate_age_secret_key(secret_key: str) -> bool:
     """Validate whether an age secret key has valid HRP and checksum."""
     secret_key = secret_key.strip()
@@ -192,18 +167,6 @@ def validate_age_secret_key(secret_key: str) -> bool:
         return False
     hrp, data = _bech32_decode(secret_key)
     if hrp is None or data is None or hrp.upper() != AGE_SECRET_KEY_HRP:
-        return False
-    raw = _convertbits(data, 5, 8, pad=False)
-    return raw is not None and len(raw) == 32
-
-
-def validate_age_recipient(recipient: str) -> bool:
-    """Validate whether an age recipient string has valid HRP and checksum."""
-    recipient = recipient.strip()
-    if not recipient.lower().startswith(f"{AGE_RECIPIENT_HRP}1"):
-        return False
-    hrp, data = _bech32_decode(recipient)
-    if hrp is None or data is None or hrp.lower() != AGE_RECIPIENT_HRP:
         return False
     raw = _convertbits(data, 5, 8, pad=False)
     return raw is not None and len(raw) == 32
@@ -265,10 +228,9 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
     """Translate a repo-relative glob into a case-insensitive regex.
 
     ``*``/``?`` never cross a path separator, ``**/`` matches zero or more
-    directories and ``**`` matches anything, mirroring ``Path.glob`` on
-    Python 3.12+. Used both to pick the right plain filename for an
-    encrypted sidecar and as the ``Path.glob(case_sensitive=...)`` fallback
-    on older Pythons.
+    directories and ``**`` matches anything, mirroring ``Path.glob``. Used to
+    match path strings against the configured patterns without touching the
+    file system.
     """
     pat = pattern.lstrip("/")
     out: list[str] = []
@@ -320,13 +282,6 @@ class SopsManager:
         self._custom_binary_path = custom_binary_path.strip()
         self._storage_dir = storage_dir or (self._repo_path / ".storage" / "git_ha_ppens")
         self._cached_binary_path: Path | None = None
-        # Optimistic default until the first is_available() check actually
-        # runs, so sops_status doesn't report "binary_missing" before that
-        # check has ever had a chance to execute. Callers previously guarded
-        # this with hasattr()/getattr(..., True), which had the same effect
-        # less explicitly; the attribute is now always present.
-        self._binary_available: bool = True
-        self._availability_checked_at: float = 0.0
         self._secrets_files: list[str] = [
             f.strip()
             for f in (secrets_files or DEFAULT_SOPS_SECRETS_FILES)
@@ -348,60 +303,6 @@ class SopsManager:
             except SopsConfigError as err:
                 _LOGGER.warning("Could not derive age recipient from secret key: %s", err)
 
-    @property
-    def repo_path(self) -> Path:
-        """Return the repository root path."""
-        return self._repo_path
-
-    @property
-    def age_key(self) -> str:
-        """Return the configured age secret key."""
-        return self._age_key
-
-    @property
-    def age_recipient(self) -> str:
-        """Return the configured age recipient."""
-        return self._age_recipient
-
-    @property
-    def secrets_files(self) -> list[str]:
-        """Return the configured secret files or patterns."""
-        return list(self._secrets_files)
-
-    def update_credentials(
-        self,
-        age_key: str | None = None,
-        age_recipient: str | None = None,
-        custom_binary_path: str | None = None,
-        secrets_files: Sequence[str] | None = None,
-    ) -> None:
-        """Update runtime credentials and paths."""
-        if age_key is not None:
-            self._age_key = age_key.strip()
-        if age_recipient is not None:
-            self._age_recipient = age_recipient.strip()
-        if custom_binary_path is not None:
-            self._custom_binary_path = custom_binary_path.strip()
-            self._cached_binary_path = None
-            self._availability_checked_at = 0.0
-        if secrets_files is not None:
-            self._secrets_files = [
-                f.strip()
-                for f in secrets_files
-                if f.strip() and not f.strip().startswith("#")
-            ]
-
-        if not self._age_recipient and self._age_key:
-            try:
-                self._age_recipient = age_secret_to_recipient(self._age_key)
-            except SopsConfigError:
-                pass
-
-    # How long a successful/failed is_available() result stays valid, so a
-    # `sops --version` subprocess isn't spawned on every coordinator refresh
-    # (default every 30s).
-    _AVAILABILITY_CACHE_TTL: Final[float] = 60.0
-
     async def get_binary_path(self) -> Path:
         """Get or discover the SOPS binary path."""
         if self._cached_binary_path and self._cached_binary_path.is_file():
@@ -411,27 +312,6 @@ class SopsManager:
             find_sops_binary, self._custom_binary_path
         )
         return self._cached_binary_path
-
-    async def is_available(self) -> bool:
-        """Check whether SOPS binary and key configuration are functional.
-
-        The result is cached for ``_AVAILABILITY_CACHE_TTL`` seconds so
-        frequent callers (e.g. the coordinator's poll loop) don't spawn a
-        `sops --version` subprocess on every call.
-        """
-        elapsed = time.monotonic() - self._availability_checked_at
-        if elapsed < self._AVAILABILITY_CACHE_TTL:
-            return self._binary_available
-
-        try:
-            bin_path = await self.get_binary_path()
-            version_str = await self._run_sops_cmd(bin_path, "--version")
-            self._binary_available = bool(version_str)
-        except (SopsError, OSError):
-            self._binary_available = False
-        finally:
-            self._availability_checked_at = time.monotonic()
-        return self._binary_available
 
     def _redact_output(self, text: str) -> str:
         """Redact sensitive keys from command output or errors."""
@@ -450,7 +330,6 @@ class SopsManager:
         self,
         bin_path: Path,
         *args: str,
-        extra_env: Mapping[str, str] | None = None,
     ) -> bytes:
         """Execute SOPS binary with sanitized environment; return raw stdout bytes.
 
@@ -465,8 +344,6 @@ class SopsManager:
         }
         if self._age_key:
             env["SOPS_AGE_KEY"] = self._age_key
-        if extra_env:
-            env.update(extra_env)
 
         try:
             process = await asyncio.create_subprocess_exec(
@@ -492,17 +369,15 @@ class SopsManager:
         self,
         bin_path: Path,
         *args: str,
-        extra_env: Mapping[str, str] | None = None,
     ) -> str:
         """Execute SOPS binary and return stdout decoded as UTF-8 text."""
-        stdout_bytes = await self._exec_sops(bin_path, *args, extra_env=extra_env)
+        stdout_bytes = await self._exec_sops(bin_path, *args)
         return stdout_bytes.decode("utf-8", errors="replace")
 
     async def _run_sops_cmd_bytes(
         self,
         bin_path: Path,
         *args: str,
-        extra_env: Mapping[str, str] | None = None,
     ) -> bytes:
         """Execute SOPS binary and return raw stdout bytes, undecoded.
 
@@ -510,18 +385,18 @@ class SopsManager:
         arbitrary bytes round-trip exactly instead of being mangled by a
         UTF-8 decode/re-encode cycle.
         """
-        return await self._exec_sops(bin_path, *args, extra_env=extra_env)
+        return await self._exec_sops(bin_path, *args)
 
-    async def ensure_sops_config(self, recipient: str | None = None) -> bool:
+    async def ensure_sops_config(self) -> bool:
         """Ensure .sops.yaml configuration exists in repository root.
 
         Creates .sops.yaml if it does not exist.
-        If it exists and the effective recipient is not referenced in the existing file,
+        If it exists and the recipient is not referenced in the existing file,
         it appends the recipient without destroying existing multi-recipient rules.
         """
         config_path = self._repo_path / ".sops.yaml"
-        effective_recipient = recipient or self._age_recipient
-        if not effective_recipient:
+        recipient = self._age_recipient
+        if not recipient:
             return False
 
         # Read existing file to check whether recipient is already present
@@ -529,7 +404,7 @@ class SopsManager:
             existing = await asyncio.to_thread(
                 config_path.read_text, encoding="utf-8"
             )
-            if effective_recipient in existing:
+            if recipient in existing:
                 return False  # Already correctly configured
 
             # Try to safely parse and append recipient without destroying existing configuration
@@ -552,11 +427,11 @@ class SopsManager:
                 first_rule = parsed["creation_rules"][0]
                 existing_age = first_rule.get("age", "")
                 if isinstance(existing_age, str) and existing_age.strip():
-                    first_rule["age"] = f"{existing_age.strip()},{effective_recipient}"
+                    first_rule["age"] = f"{existing_age.strip()},{recipient}"
                 elif isinstance(existing_age, list):
-                    first_rule["age"].append(effective_recipient)
+                    first_rule["age"].append(recipient)
                 else:
-                    first_rule["age"] = effective_recipient
+                    first_rule["age"] = recipient
 
                 updated = await asyncio.to_thread(
                     yaml.safe_dump, parsed, sort_keys=False
@@ -564,7 +439,7 @@ class SopsManager:
                 await asyncio.to_thread(config_path.write_text, updated, encoding="utf-8")
                 _LOGGER.info(
                     "Appended age recipient %s to existing .sops.yaml",
-                    effective_recipient,
+                    recipient,
                 )
                 return True
 
@@ -581,7 +456,7 @@ class SopsManager:
                 "%s to it manually, or encryption will fail with 'no matching "
                 "creation rules'.",
                 config_path,
-                effective_recipient,
+                recipient,
             )
             return False
 
@@ -589,11 +464,11 @@ class SopsManager:
             "# git-ha-ppens: Auto-generated SOPS configuration for Home Assistant\n"
             "creation_rules:\n"
             "  - path_regex: .*\n"
-            f"    age: >-\n      {effective_recipient}\n"
+            f"    age: >-\n      {recipient}\n"
         )
         await asyncio.to_thread(config_path.write_text, content, encoding="utf-8")
         _LOGGER.info(
-            "Wrote .sops.yaml for age recipient %s", effective_recipient
+            "Wrote .sops.yaml for age recipient %s", recipient
         )
         return True
 
@@ -933,10 +808,8 @@ class SopsManager:
     def get_encrypted_relative_path(plain_relative_path: str) -> str:
         """Convert a plain secrets filename to its encrypted counterpart.
 
-        Idempotent: a path that is already an encrypted sidecar name (as
-        produced by this same function, or passed in directly by a caller
-        such as the ``decrypt_secrets`` service) is returned unchanged
-        instead of being encrypted a second time.
+        Idempotent: a path that is already an encrypted sidecar name is
+        returned unchanged.
 
         Example:
             'secrets.yaml' -> 'secrets.enc.yaml'
@@ -1027,33 +900,21 @@ class SopsManager:
             with contextlib.suppress(OSError):
                 temp_file.unlink(missing_ok=True)
 
-    async def encrypt_file(
-        self,
-        plain_relative_path: str,
-        enc_relative_path: str | None = None,
-        force: bool = False,
-    ) -> bool:
+    async def encrypt_file(self, plain_relative_path: str) -> bool:
         """Encrypt a plain secrets file to its encrypted counterpart.
 
         Returns True if the encrypted file was created or updated, False if skipped.
         """
         async with self._encryption_lock:
-            return await self._encrypt_if_changed(
-                plain_relative_path, enc_relative_path, force
-            )
+            return await self._encrypt_if_changed(plain_relative_path)
 
-    async def _encrypt_if_changed(
-        self,
-        plain_relative_path: str,
-        enc_relative_path: str | None,
-        force: bool,
-    ) -> bool:
+    async def _encrypt_if_changed(self, plain_relative_path: str) -> bool:
         """Do the work of encrypt_file(); the encryption lock must be held."""
         plain_file = self._repo_path / plain_relative_path
         if not plain_file.is_file():
             return False
 
-        target_rel = enc_relative_path or self.get_encrypted_relative_path(plain_relative_path)
+        target_rel = self.get_encrypted_relative_path(plain_relative_path)
         enc_file = self._repo_path / target_rel
 
         # Read plain content and compute sha256 to avoid unnecessary re-encryption
@@ -1066,7 +927,7 @@ class SopsManager:
         current_hash = hashlib.sha256(content_bytes).hexdigest()
 
         # If encrypted file already exists, check if plain content has actually changed
-        if not force and enc_file.is_file():
+        if enc_file.is_file():
             cached_hash = self._plain_hashes.get(plain_relative_path)
             if cached_hash == current_hash:
                 return False
@@ -1086,16 +947,13 @@ class SopsManager:
 
         # Ensure .sops.yaml exists if recipient is known
         if self._age_recipient:
-            await self.ensure_sops_config(self._age_recipient)
+            await self.ensure_sops_config()
 
         bin_path = await self.get_binary_path()
         enc_file.parent.mkdir(parents=True, exist_ok=True)
 
-        # Tell SOPS explicitly how to parse the plaintext instead of letting it
-        # guess from the input filename's extension, which it does not
-        # recognise for things like .txt/.pem/.conf. Without this, such files
-        # are silently treated as YAML/JSON on decrypt and come back mangled
-        # (see decrypt_file()).
+        # Tell SOPS how to parse the plaintext instead of letting it guess from
+        # an extension it may not recognise, such as .txt, .pem or .conf.
         content_type = self._sops_content_type(plain_relative_path)
         # The output type must be explicit too, or SOPS writes e.g. a dotenv
         # envelope for .env that decrypt_file() cannot read. JSON, which is
@@ -1148,7 +1006,6 @@ class SopsManager:
         self,
         enc_relative_path: str,
         plain_relative_path: str | None = None,
-        validate_yaml: bool = True,
     ) -> bool:
         """Decrypt an encrypted secrets file to its plain counterpart.
 
@@ -1165,8 +1022,7 @@ class SopsManager:
 
         if not self._age_key:
             raise SopsConfigError(
-                "Cannot decrypt: No age secret key configured. "
-                "Please configure your SOPS age secret key in integration options."
+                "Cannot decrypt: no age secret key is configured."
             )
 
         target_rel = plain_relative_path or self.get_plain_relative_path(enc_relative_path)
@@ -1206,7 +1062,7 @@ class SopsManager:
                 f"Failed to decrypt '{enc_relative_path}': {self._redact_output(str(err))}"
             ) from err
 
-        if validate_yaml and not is_binary_content:
+        if not is_binary_content:
             def _validate_content() -> None:
                 if content_type == "json":
                     parsed = json.loads(output_bytes.decode("utf-8"))
@@ -1227,11 +1083,8 @@ class SopsManager:
                     f"Decrypted '{enc_relative_path}' contains invalid JSON syntax: {err}"
                 ) from err
             except yaml.YAMLError as err:
-                # PyYAML's default str(err) embeds a snippet of the offending
-                # line via problem_mark.get_snippet() -- for a secrets file
-                # that snippet is decrypted secret content, and this message
-                # is logged and fired on EVENT_SOPS_ERROR. Report only the
-                # location, never the parser's rendered snippet.
+                # PyYAML's str(err) embeds a snippet of the offending line,
+                # which is decrypted secret content. Report only the location.
                 mark = getattr(err, "problem_mark", None)
                 location = (
                     f"line {mark.line + 1}, column {mark.column + 1}"
@@ -1269,11 +1122,10 @@ class SopsManager:
 
     @staticmethod
     def _safe_glob(root: Path, pat: str) -> list[Path]:
-        """Glob paths case-insensitively with backward-compatible fallback.
+        """Glob paths case-insensitively.
 
         Rejects any pattern containing a '..' path segment and drops any
-        glob result that resolves outside ``root``, so a malicious or
-        misconfigured pattern (e.g. from the encrypt/decrypt service call)
+        glob result that resolves outside ``root``, so a misconfigured pattern
         cannot read or write files outside the repository.
         """
         cleaned = pat.lstrip("/")
@@ -1284,16 +1136,7 @@ class SopsManager:
             )
             return []
 
-        try:
-            results = list(root.glob(cleaned, case_sensitive=False))
-        except TypeError:
-            # Python < 3.12 has no case_sensitive argument.
-            regex = _glob_to_regex(cleaned)
-            results = [
-                p
-                for p in root.rglob("*")
-                if regex.match(p.relative_to(root).as_posix())
-            ]
+        results = list(root.glob(cleaned, case_sensitive=False))
 
         root_resolved = root.resolve()
         safe_results = []
@@ -1368,23 +1211,15 @@ class SopsManager:
             target_rel,
         )
 
-    def resolve_plain_secret_files(
-        self, files: Sequence[str] | None = None
-    ) -> list[str]:
+    def resolve_plain_secret_files(self) -> list[str]:
         """Resolve configured files and glob patterns to existing relative filepaths.
 
         Raises:
             SopsConfigError: If a match is a symlink to a file inside the
                 repository that is not itself a configured secret.
         """
-        patterns = files if files is not None else self._secrets_files
         found: set[str] = set()
-
-        for pattern in patterns:
-            pattern = pattern.strip()
-            if not pattern or pattern.startswith("#"):
-                continue
-
+        for pattern in self._secrets_files:
             paths = self._safe_glob(self._repo_path, pattern)
             for path in paths:
                 if path.is_file():
@@ -1493,13 +1328,10 @@ class SopsManager:
             del pairs[enc_rel]
         return pairs, linked
 
-    def resolve_encrypted_secret_files(
-        self, files: Sequence[str] | None = None
-    ) -> list[tuple[str, str]]:
+    def resolve_encrypted_secret_files(self) -> list[tuple[str, str]]:
         """Find encrypted files (.enc.yaml, .enc.json) matching configured secrets.
 
-        Only patterns explicitly configured (via ``secrets_files``/options) or
-        passed in ``files`` are considered. This intentionally does NOT
+        Only the configured patterns are considered. This intentionally does NOT
         discover arbitrary ``*.enc.*`` files anywhere in the repository:
         - it would decrypt third-party/unrelated ``.enc.*`` files (e.g. under
           ``www/`` or ``node_modules/``), causing unrelated pulls/restores to
@@ -1512,18 +1344,12 @@ class SopsManager:
 
         Returns a list of tuples: (enc_relative_path, plain_relative_path).
         """
-        pairs, linked = self._find_sidecars(
-            files if files is not None else self._secrets_files
-        )
+        pairs, linked = self._find_sidecars(self._secrets_files)
         for enc_rel in linked:
             _LOGGER.warning("Ignoring '%s': it is reached through a symlink", enc_rel)
         return sorted(pairs.items())
 
-    async def sync_secrets_to_encrypted(
-        self,
-        files: Sequence[str] | None = None,
-        force: bool = False,
-    ) -> list[str]:
+    async def sync_secrets_to_encrypted(self) -> list[str]:
         """Encrypt all existing plain secret files to .enc.yaml/.enc.json.
 
         Returns list of encrypted relative filepaths that were processed.
@@ -1532,29 +1358,24 @@ class SopsManager:
         # Ensure .gitignore does not ignore .enc.* files
         await self.ensure_sops_gitignore()
 
-        plain_files = await asyncio.to_thread(self.resolve_plain_secret_files, files)
+        plain_files = await asyncio.to_thread(self.resolve_plain_secret_files)
         processed: list[str] = []
         for rel_path in plain_files:
-            enc_rel = self.get_encrypted_relative_path(rel_path)
             try:
-                updated = await self.encrypt_file(rel_path, enc_rel, force=force)
-                if updated:
-                    processed.append(enc_rel)
+                if await self.encrypt_file(rel_path):
+                    processed.append(self.get_encrypted_relative_path(rel_path))
             except SopsError as err:
                 _LOGGER.error("Could not encrypt secret file '%s': %s", rel_path, err)
                 raise
         return processed
 
-    async def sync_encrypted_to_secrets(
-        self,
-        files: Sequence[str] | None = None,
-    ) -> list[str]:
+    async def sync_encrypted_to_secrets(self) -> list[str]:
         """Decrypt all existing encrypted secret files to plain secrets.yaml.
 
         Returns list of plain relative filepaths that were restored.
         Path.glob() is blocking I/O and must run in an executor thread.
         """
-        enc_pairs = await asyncio.to_thread(self.resolve_encrypted_secret_files, files)
+        enc_pairs = await asyncio.to_thread(self.resolve_encrypted_secret_files)
         restored: list[str] = []
         for enc_rel, plain_rel in enc_pairs:
             try:
@@ -1566,9 +1387,7 @@ class SopsManager:
                 raise
         return restored
 
-    def backup_plain_secrets(
-        self, files: Sequence[str] | None = None
-    ) -> dict[str, bytes | None]:
+    def backup_plain_secrets(self) -> dict[str, bytes | None]:
         """Snapshot current contents of all plain secret files for atomic rollback.
 
         Covers existing plain secrets and the plain targets of all encrypted
@@ -1582,9 +1401,9 @@ class SopsManager:
                 otherwise treat it as absent and delete it.
             SopsConfigError: If a plain secret is an unsupported symlink.
         """
-        plain_paths = set(self.resolve_plain_secret_files(files))
+        plain_paths = set(self.resolve_plain_secret_files())
         plain_paths.update(
-            plain_rel for _, plain_rel in self.resolve_encrypted_secret_files(files)
+            plain_rel for _, plain_rel in self.resolve_encrypted_secret_files()
         )
 
         backup: dict[str, bytes | None] = {}
