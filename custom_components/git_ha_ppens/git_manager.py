@@ -492,6 +492,11 @@ class GitManager:
         """Return whether configured secrets are encrypted with SOPS."""
         return self._sops_manager is not None
 
+    @property
+    def sops_manager(self) -> SopsManager | None:
+        """Return the SOPS manager, or None without SOPS."""
+        return self._sops_manager
+
     def is_plain_secret_path(self, path: str) -> bool:
         """Return whether a repo-relative path is a SOPS plaintext secret."""
         return (
@@ -1608,12 +1613,16 @@ class GitManager:
             "rule that re-includes them."
         )
 
-    async def _commit_protected_secrets(self) -> bool:
-        """Encrypt local secret edits and commit them before a merge.
+    async def commit_protected_secrets(
+        self,
+        message: str = "Auto: encrypt secrets before merging remote changes",
+    ) -> bool:
+        """Encrypt local secret edits and commit only the SOPS files.
 
-        Decrypting the merged sidecars would otherwise overwrite a plaintext
-        edit that no commit holds yet. Only sidecars, .sops.yaml and
-        .gitignore are committed; other changes stay as they are.
+        Used before a merge, where decrypting the merged sidecars would
+        otherwise overwrite a plaintext edit that no commit holds yet, and
+        after a key rotation. Only sidecars, .sops.yaml and .gitignore are
+        committed; other changes stay as they are.
 
         Returns:
             True if a commit was created.
@@ -1660,7 +1669,7 @@ class GitManager:
             await self._run_git("add", "--", *new, extra_env=literal)
         await self._assert_no_secrets_staged()
         await self._run_git(
-            "commit", "-m", "Auto: encrypt secrets before merging remote changes",
+            "commit", "-m", message,
             "--", *changed,
             extra_env=literal,
         )
@@ -2211,7 +2220,7 @@ class GitManager:
                 # then differs from the snapshot and counts as saved during
                 # the merge.
                 plain_secrets_backup = await self._backup_plain_secrets()
-                if await self._commit_protected_secrets():
+                if await self.commit_protected_secrets():
                     ahead += 1
                     pre_merge_head = await self.get_head_sha()
 

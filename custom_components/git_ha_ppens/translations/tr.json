@@ -82,7 +82,8 @@
           "general": "Genel ayarlar",
           "gitignore": ".gitignore düzenle",
           "restore": "Yapılandırmayı geri yükle",
-          "signing": "Commit imzalama"
+          "signing": "Commit imzalama",
+          "sops": "Gizli bilgi şifreleme (SOPS)"
         }
       },
       "restore": {"title": "Yapılandırmayı geri yükle", "menu_options": {"restore_recent": "Yakın tarihli bir commit seç", "restore_sha": "Eski bir commit SHA'sı gir"}},
@@ -167,6 +168,27 @@
           "commit_signing": "Home Assistant ana makinesinde Git 2.34 veya daha yenisi ve ssh-keygen gerektirir.",
           "signing_key_path": "Özel anahtarın mutlak yolu. Depo içindeki bir anahtar .gitignore ile hariç tutulmalıdır."
         }
+      },
+      "sops": {
+        "title": "Gizli bilgi şifreleme (SOPS)",
+        "description": "Gizli bilgi dosyalarını commit edilmeden önce SOPS ve age ile şifreler. Git bu durumda her dosyanın yanında yalnızca şifreli bir kopya saklar (örneğin `secrets.enc.yaml`) ve düz metin dosyası .gitignore ile hariç tutulur. Şifreleme varsayılan olarak kapalıdır; burada açmadığınız sürece hiçbir şey değişmez.\n\n- Kayıtlı anahtarı korumak için age anahtarını boş bırakın. Henüz kayıtlı bir anahtar yoksa yeni bir anahtar çifti oluşturulur ve bir kez gösterilir.\n- Farklı bir anahtar girmek, şifreli dosyaları bu anahtar için yeniden şifreler ve commit eder. Önceki commit'ler yalnızca eski anahtarla okunabilir kalır; bu nedenle o geçmişe ihtiyacınız olduğu sürece eski anahtarı saklayın.\n- Şifrelemeyi kapatmak anahtarı korur ve hiçbir dosyayı değiştirmez.\n\n`sops` programının Home Assistant ana makinesinde kurulu olması gerekir.",
+        "data": {
+          "sops_enabled": "Gizli bilgileri SOPS ile şifrele",
+          "sops_age_key": "age gizli anahtarı",
+          "sops_age_recipient": "age alıcısı (açık anahtar)",
+          "sops_secrets_files": "Gizli bilgi dosyaları",
+          "sops_binary_path": "sops programının yolu"
+        },
+        "data_description": {
+          "sops_age_key": "AGE-SECRET-KEY-1 ile başlar. Kayıtlı anahtar burada asla gösterilmez; korumak için alanı boş bırakın.",
+          "sops_age_recipient": "age1 ile başlar. Anahtardan türetilmesi için değiştirmeden bırakın.",
+          "sops_secrets_files": "Her satıra depoya göreli bir yol veya glob deseni, örneğin `secrets.yaml` ya da `esphome/secrets.yaml`. Varsayılanlar için boş bırakın.",
+          "sops_binary_path": "sops yürütülebilir dosyasının mutlak yolu. PATH içindeki sops'u kullanmak için boş bırakın."
+        }
+      },
+      "sops_key_generated": {
+        "title": "Yeni age anahtarınızı yedekleyin",
+        "description": "Yeni bir age anahtar çifti oluşturuldu. **Gizli anahtar yalnızca bu seferlik gösterilir.** Devam etmeden önce bir parola yöneticisine veya başka güvenli bir yere kaydedin. Bu anahtar olmadan deponuzdaki şifreli gizli bilgilerin şifresi çözülemez, örneğin Home Assistant'ı yeniden kurduktan sonra.\n\nGizli anahtar:\n```\n{secret_key}\n```\n\nAlıcı (açık anahtar):\n```\n{recipient}\n```\n\nŞifrelemeyi bu anahtarla açmak için gönderin."
       }
     },
     "error": {
@@ -188,7 +210,15 @@
       "signing_key_not_found": "İmzalama anahtarı bulunamadı veya okunamıyor. Okunabilir bir özel anahtar dosyasının mutlak yolunu girin.",
       "signing_not_supported": "SSH ile commit imzalama, Home Assistant ana makinesinde Git 2.34 veya daha yenisi ve ssh-keygen gerektirir.",
       "signing_key_not_ignored": "İmzalama anahtarı deponun içinde ve commit'lenebilir. Onu .gitignore ile hariç tutun (örneğin `.ssh/`) ve izlenmediğinden emin olun.",
-      "signing_test_failed": "Bu anahtarla yapılan test imzası başarısız oldu. Parolası olmayan özel bir SSH anahtarı kullanın ve dosya izinlerini kontrol edin."
+      "signing_test_failed": "Bu anahtarla yapılan test imzası başarısız oldu. Parolası olmayan özel bir SSH anahtarı kullanın ve dosya izinlerini kontrol edin.",
+      "invalid_age_secret_key": "Geçersiz age gizli anahtarı. AGE-SECRET-KEY-1 ile başlamalı ve geçerli bir sağlama toplamına sahip olmalıdır.",
+      "invalid_age_recipient": "Geçersiz age alıcısı. age1 ile başlamalı ve geçerli bir sağlama toplamına sahip olmalıdır.",
+      "sops_recipient_mismatch": "Bu alıcı age anahtarına ait değil. Anahtardan türetilmesi için alanı temizleyin.",
+      "sops_secrets_files_invalid": "Depoya göreli yollar kullanın: mutlak yol ve '..' olmamalı.",
+      "sops_binary_path_invalid": "Bu yolda yürütülebilir bir dosya yok.",
+      "sops_key_change_requires_enabled": "age anahtarını değiştirmek için önce şifrelemeyi kayıtlı anahtarla yeniden açın (anahtar alanını boş bırakın), ardından yeni anahtarı girin.",
+      "sops_not_loaded": "Entegrasyon yüklü değil. age anahtarını değiştirmeden önce yeniden yükleyin.",
+      "sops_rotation_failed": "age anahtarı değiştirilemedi; kayıtlı anahtar kullanılmaya devam ediyor. Günlükleri kontrol edin."
     },
     "abort": {
       "restore_preview_missing": "Önizlemenin süresi doldu. Geri yüklemeyi yeniden başlatın.",

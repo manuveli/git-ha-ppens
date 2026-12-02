@@ -82,7 +82,8 @@
           "general": "Configuración general",
           "gitignore": "Editar .gitignore",
           "restore": "Restaurar configuración",
-          "signing": "Firma de commits"
+          "signing": "Firma de commits",
+          "sops": "Cifrado de secretos (SOPS)"
         }
       },
       "restore": {
@@ -170,6 +171,27 @@
           "commit_signing": "Requiere Git 2.34 o posterior y ssh-keygen en el host de Home Assistant.",
           "signing_key_path": "Ruta absoluta a la clave privada. Una clave dentro del repositorio debe estar excluida en .gitignore."
         }
+      },
+      "sops": {
+        "title": "Cifrado de secretos (SOPS)",
+        "description": "Cifra los archivos de secretos con SOPS y age antes de que se hagan commit. Git guarda entonces solo una copia cifrada junto a cada archivo (por ejemplo `secrets.enc.yaml`), y el archivo en texto plano queda excluido por .gitignore. El cifrado está desactivado por defecto; no cambia nada a menos que lo actives aquí.\n\n- Deja vacía la clave age para conservar la clave guardada. Si aún no hay ninguna guardada, se genera un nuevo par de claves y se muestra una sola vez.\n- Si introduces otra clave, los archivos cifrados se vuelven a cifrar para ella y se hace commit de ellos. Los commits anteriores solo se pueden leer con la clave antigua, así que guárdala mientras necesites ese historial.\n- Desactivar el cifrado conserva la clave y no cambia ningún archivo.\n\nEl programa `sops` debe estar instalado en el host de Home Assistant.",
+        "data": {
+          "sops_enabled": "Cifrar secretos con SOPS",
+          "sops_age_key": "Clave secreta age",
+          "sops_age_recipient": "Destinatario age (clave pública)",
+          "sops_secrets_files": "Archivos de secretos",
+          "sops_binary_path": "Ruta del programa sops"
+        },
+        "data_description": {
+          "sops_age_key": "Empieza por AGE-SECRET-KEY-1. La clave guardada nunca se muestra aquí; deja el campo vacío para conservarla.",
+          "sops_age_recipient": "Empieza por age1. Déjalo sin cambios para derivarlo de la clave.",
+          "sops_secrets_files": "Una ruta o patrón glob relativo al repositorio por línea, por ejemplo `secrets.yaml` o `esphome/secrets.yaml`. Déjalo vacío para usar los valores predeterminados.",
+          "sops_binary_path": "Ruta absoluta al ejecutable sops. Déjala vacía para usar sops del PATH."
+        }
+      },
+      "sops_key_generated": {
+        "title": "Guarda una copia de tu nueva clave age",
+        "description": "Se ha generado un nuevo par de claves age. **Esta es la única vez que se muestra la clave secreta.** Guárdala en un gestor de contraseñas u otro lugar seguro antes de continuar. Sin ella, los secretos cifrados de tu repositorio no se pueden descifrar, por ejemplo después de volver a instalar Home Assistant.\n\nClave secreta:\n```\n{secret_key}\n```\n\nDestinatario (clave pública):\n```\n{recipient}\n```\n\nEnvía el formulario para activar el cifrado con esta clave."
       }
     },
     "error": {
@@ -191,7 +213,15 @@
       "signing_key_not_found": "No se encontró la clave de firma o no se puede leer. Introduce la ruta absoluta a un archivo de clave privada legible.",
       "signing_not_supported": "La firma de commits con SSH requiere Git 2.34 o posterior y ssh-keygen en el host de Home Assistant.",
       "signing_key_not_ignored": "La clave de firma está dentro del repositorio y podría incluirse en un commit. Exclúyela en .gitignore (por ejemplo `.ssh/`) y asegúrate de que no esté rastreada.",
-      "signing_test_failed": "Falló una firma de prueba con esta clave. Usa una clave SSH privada sin frase de contraseña y comprueba sus permisos de archivo."
+      "signing_test_failed": "Falló una firma de prueba con esta clave. Usa una clave SSH privada sin frase de contraseña y comprueba sus permisos de archivo.",
+      "invalid_age_secret_key": "Clave secreta age no válida. Debe empezar por AGE-SECRET-KEY-1 y tener una suma de comprobación válida.",
+      "invalid_age_recipient": "Destinatario age no válido. Debe empezar por age1 y tener una suma de comprobación válida.",
+      "sops_recipient_mismatch": "Este destinatario no pertenece a la clave age. Vacía el campo para derivarlo de la clave.",
+      "sops_secrets_files_invalid": "Usa rutas relativas al repositorio: sin rutas absolutas y sin '..'.",
+      "sops_binary_path_invalid": "No existe ningún archivo ejecutable en esta ruta.",
+      "sops_key_change_requires_enabled": "Para cambiar la clave age, primero vuelve a activar el cifrado con la clave guardada (deja vacío el campo de la clave) y después introduce la nueva clave.",
+      "sops_not_loaded": "La integración no está cargada. Recárgala antes de cambiar la clave age.",
+      "sops_rotation_failed": "No se pudo cambiar la clave age; se sigue usando la clave guardada. Revisa los registros."
     },
     "abort": {
       "restore_preview_missing": "La vista previa caducó. Inicia de nuevo el proceso.",

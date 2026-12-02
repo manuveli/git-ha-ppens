@@ -82,7 +82,8 @@
           "general": "Allgemeine Einstellungen",
           "gitignore": ".gitignore bearbeiten",
           "restore": "Konfiguration wiederherstellen",
-          "signing": "Commit-Signierung"
+          "signing": "Commit-Signierung",
+          "sops": "Secrets-Verschlüsselung (SOPS)"
         }
       },
       "restore": {
@@ -187,6 +188,27 @@
           "commit_signing": "Erfordert Git 2.34 oder neuer und ssh-keygen auf dem Home-Assistant-Host.",
           "signing_key_path": "Absoluter Pfad zum privaten Schlüssel. Ein Schlüssel im Repository muss per .gitignore ausgeschlossen sein."
         }
+      },
+      "sops": {
+        "title": "Secrets-Verschlüsselung (SOPS)",
+        "description": "Verschlüsselt Secret-Dateien mit SOPS und age, bevor sie committet werden. Git speichert dann neben jeder Datei nur eine verschlüsselte Kopie (zum Beispiel `secrets.enc.yaml`), und die Klartextdatei wird per .gitignore ausgeschlossen. Die Verschlüsselung ist standardmäßig aus; es ändert sich nichts, solange du sie hier nicht einschaltest.\n\n- Lass den age-Schlüssel leer, um den gespeicherten Schlüssel zu behalten. Ist noch keiner gespeichert, wird ein neues Schlüsselpaar erzeugt und einmalig angezeigt.\n- Ein anderer Schlüssel verschlüsselt die verschlüsselten Dateien neu für ihn und committet sie. Frühere Commits bleiben nur mit dem alten Schlüssel lesbar; bewahre den alten Schlüssel also auf, solange du diese Historie brauchst.\n- Das Ausschalten behält den Schlüssel und ändert keine Dateien.\n\nDas Programm `sops` muss auf dem Home-Assistant-Host installiert sein.",
+        "data": {
+          "sops_enabled": "Secrets mit SOPS verschlüsseln",
+          "sops_age_key": "Geheimer age-Schlüssel",
+          "sops_age_recipient": "age-Empfänger (öffentlicher Schlüssel)",
+          "sops_secrets_files": "Secret-Dateien",
+          "sops_binary_path": "Pfad zum Programm sops"
+        },
+        "data_description": {
+          "sops_age_key": "Beginnt mit AGE-SECRET-KEY-1. Der gespeicherte Schlüssel wird hier nie angezeigt; lass das Feld leer, um ihn zu behalten.",
+          "sops_age_recipient": "Beginnt mit age1. Lass ihn unverändert, um ihn aus dem Schlüssel abzuleiten.",
+          "sops_secrets_files": "Ein Pfad oder Glob-Muster relativ zum Repository pro Zeile, zum Beispiel `secrets.yaml` oder `esphome/secrets.yaml`. Leer lassen für die Standardwerte.",
+          "sops_binary_path": "Absoluter Pfad zur ausführbaren Datei sops. Leer lassen, um sops aus dem PATH zu verwenden."
+        }
+      },
+      "sops_key_generated": {
+        "title": "Sichere deinen neuen age-Schlüssel",
+        "description": "Ein neues age-Schlüsselpaar wurde erzeugt. **Der geheime Schlüssel wird nur dieses eine Mal angezeigt.** Speichere ihn in einem Passwortmanager oder an einem anderen sicheren Ort, bevor du fortfährst. Ohne ihn lassen sich die verschlüsselten Secrets in deinem Repository nicht entschlüsseln, zum Beispiel nach einer Neuinstallation von Home Assistant.\n\nGeheimer Schlüssel:\n```\n{secret_key}\n```\n\nEmpfänger (öffentlicher Schlüssel):\n```\n{recipient}\n```\n\nSende das Formular ab, um die Verschlüsselung mit diesem Schlüssel einzuschalten."
       }
     },
     "error": {
@@ -208,7 +230,15 @@
       "signing_key_not_found": "Der Signierschlüssel wurde nicht gefunden oder ist nicht lesbar. Gib den absoluten Pfad zu einer lesbaren privaten Schlüsseldatei an.",
       "signing_not_supported": "SSH-Commit-Signierung erfordert Git 2.34 oder neuer und ssh-keygen auf dem Home-Assistant-Host.",
       "signing_key_not_ignored": "Der Signierschlüssel liegt im Repository und könnte committet werden. Schließe ihn per .gitignore aus (zum Beispiel `.ssh/`) und stelle sicher, dass er nicht getrackt ist.",
-      "signing_test_failed": "Eine Testsignatur mit diesem Schlüssel ist fehlgeschlagen. Verwende einen privaten SSH-Schlüssel ohne Passphrase und prüfe seine Dateiberechtigungen."
+      "signing_test_failed": "Eine Testsignatur mit diesem Schlüssel ist fehlgeschlagen. Verwende einen privaten SSH-Schlüssel ohne Passphrase und prüfe seine Dateiberechtigungen.",
+      "invalid_age_secret_key": "Ungültiger geheimer age-Schlüssel. Er muss mit AGE-SECRET-KEY-1 beginnen und eine gültige Prüfsumme haben.",
+      "invalid_age_recipient": "Ungültiger age-Empfänger. Er muss mit age1 beginnen und eine gültige Prüfsumme haben.",
+      "sops_recipient_mismatch": "Dieser Empfänger gehört nicht zum age-Schlüssel. Leere das Feld, um ihn aus dem Schlüssel abzuleiten.",
+      "sops_secrets_files_invalid": "Verwende Pfade relativ zum Repository: keine absoluten Pfade und kein '..'.",
+      "sops_binary_path_invalid": "Unter diesem Pfad gibt es keine ausführbare Datei.",
+      "sops_key_change_requires_enabled": "Um den age-Schlüssel zu ändern, schalte die Verschlüsselung zuerst mit dem gespeicherten Schlüssel wieder ein (Schlüsselfeld leer lassen) und gib dann den neuen Schlüssel ein.",
+      "sops_not_loaded": "Die Integration ist nicht geladen. Lade sie neu, bevor du den age-Schlüssel änderst.",
+      "sops_rotation_failed": "Der age-Schlüssel konnte nicht geändert werden; der gespeicherte Schlüssel bleibt in Gebrauch. Prüfe die Home-Assistant-Protokolle."
     },
     "abort": {
       "restore_preview_missing": "Die Vorschau ist abgelaufen. Starte die Wiederherstellung erneut.",

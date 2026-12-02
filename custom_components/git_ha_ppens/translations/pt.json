@@ -82,7 +82,8 @@
           "general": "Configurações gerais",
           "gitignore": "Editar .gitignore",
           "restore": "Restaurar configuração",
-          "signing": "Assinatura de commits"
+          "signing": "Assinatura de commits",
+          "sops": "Encriptação de segredos (SOPS)"
         }
       },
       "restore": {"title": "Restaurar configuração", "menu_options": {"restore_recent": "Escolher um commit recente", "restore_sha": "Inserir o SHA de um commit anterior"}},
@@ -167,6 +168,27 @@
           "commit_signing": "Requer Git 2.34 ou mais recente e ssh-keygen no anfitrião do Home Assistant.",
           "signing_key_path": "Caminho absoluto para a chave privada. Uma chave dentro do repositório tem de estar excluída no .gitignore."
         }
+      },
+      "sops": {
+        "title": "Encriptação de segredos (SOPS)",
+        "description": "Encripta os ficheiros de segredos com SOPS e age antes de serem incluídos num commit. O Git guarda então apenas uma cópia encriptada ao lado de cada ficheiro (por exemplo `secrets.enc.yaml`), e o ficheiro em texto simples é excluído pelo .gitignore. A encriptação está desativada por predefinição; nada muda enquanto não a ativares aqui.\n\n- Deixa a chave age vazia para manter a chave guardada. Se ainda não houver nenhuma guardada, é gerado um novo par de chaves e mostrado uma única vez.\n- Introduzir outra chave volta a encriptar os ficheiros encriptados para ela e inclui-os num commit. Os commits anteriores só continuam legíveis com a chave antiga, por isso guarda-a enquanto precisares desse histórico.\n- Desativar a encriptação mantém a chave e não altera nenhum ficheiro.\n\nO programa `sops` tem de estar instalado no anfitrião do Home Assistant.",
+        "data": {
+          "sops_enabled": "Encriptar segredos com SOPS",
+          "sops_age_key": "Chave secreta age",
+          "sops_age_recipient": "Destinatário age (chave pública)",
+          "sops_secrets_files": "Ficheiros de segredos",
+          "sops_binary_path": "Caminho do programa sops"
+        },
+        "data_description": {
+          "sops_age_key": "Começa por AGE-SECRET-KEY-1. A chave guardada nunca é mostrada aqui; deixa o campo vazio para a manter.",
+          "sops_age_recipient": "Começa por age1. Deixa-o inalterado para o derivar da chave.",
+          "sops_secrets_files": "Um caminho ou padrão glob relativo ao repositório por linha, por exemplo `secrets.yaml` ou `esphome/secrets.yaml`. Deixa vazio para usar os valores predefinidos.",
+          "sops_binary_path": "Caminho absoluto do executável sops. Deixa vazio para usar o sops do PATH."
+        }
+      },
+      "sops_key_generated": {
+        "title": "Faz uma cópia de segurança da nova chave age",
+        "description": "Foi gerado um novo par de chaves age. **Esta é a única vez que a chave secreta é mostrada.** Guarda-a num gestor de palavras-passe ou noutro local seguro antes de continuares. Sem ela, os segredos encriptados no teu repositório não podem ser desencriptados, por exemplo depois de voltares a instalar o Home Assistant.\n\nChave secreta:\n```\n{secret_key}\n```\n\nDestinatário (chave pública):\n```\n{recipient}\n```\n\nSubmete para ativar a encriptação com esta chave."
       }
     },
     "error": {
@@ -188,7 +210,15 @@
       "signing_key_not_found": "A chave de assinatura não foi encontrada ou não pode ser lida. Introduz o caminho absoluto para um ficheiro de chave privada legível.",
       "signing_not_supported": "A assinatura de commits com SSH requer Git 2.34 ou mais recente e ssh-keygen no anfitrião do Home Assistant.",
       "signing_key_not_ignored": "A chave de assinatura está dentro do repositório e pode ser incluída num commit. Exclui-a no .gitignore (por exemplo `.ssh/`) e certifica-te de que não está rastreada.",
-      "signing_test_failed": "Uma assinatura de teste com esta chave falhou. Usa uma chave SSH privada sem frase-passe e verifica as permissões do ficheiro."
+      "signing_test_failed": "Uma assinatura de teste com esta chave falhou. Usa uma chave SSH privada sem frase-passe e verifica as permissões do ficheiro.",
+      "invalid_age_secret_key": "Chave secreta age inválida. Tem de começar por AGE-SECRET-KEY-1 e ter uma soma de verificação válida.",
+      "invalid_age_recipient": "Destinatário age inválido. Tem de começar por age1 e ter uma soma de verificação válida.",
+      "sops_recipient_mismatch": "Este destinatário não pertence à chave age. Esvazia o campo para o derivar da chave.",
+      "sops_secrets_files_invalid": "Usa caminhos relativos ao repositório: sem caminhos absolutos e sem '..'.",
+      "sops_binary_path_invalid": "Não existe nenhum ficheiro executável neste caminho.",
+      "sops_key_change_requires_enabled": "Para mudar a chave age, volta primeiro a ativar a encriptação com a chave guardada (deixa o campo da chave vazio) e depois introduz a nova chave.",
+      "sops_not_loaded": "A integração não está carregada. Recarrega-a antes de mudar a chave age.",
+      "sops_rotation_failed": "Não foi possível mudar a chave age; a chave guardada continua em uso. Verifica os registos."
     },
     "abort": {
       "restore_preview_missing": "A pré-visualização expirou. Inicia novamente a restauração.",

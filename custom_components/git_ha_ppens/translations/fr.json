@@ -82,7 +82,8 @@
           "general": "Paramètres généraux",
           "gitignore": "Modifier .gitignore",
           "restore": "Restaurer la configuration",
-          "signing": "Signature des commits"
+          "signing": "Signature des commits",
+          "sops": "Chiffrement des secrets (SOPS)"
         }
       },
       "restore": {
@@ -170,6 +171,27 @@
           "commit_signing": "Nécessite Git 2.34 ou plus récent et ssh-keygen sur l’hôte Home Assistant.",
           "signing_key_path": "Chemin absolu vers la clé privée. Une clé située dans le dépôt doit être exclue via .gitignore."
         }
+      },
+      "sops": {
+        "title": "Chiffrement des secrets (SOPS)",
+        "description": "Chiffre les fichiers de secrets avec SOPS et age avant qu’ils ne soient commités. Git ne stocke alors qu’une copie chiffrée à côté de chaque fichier (par exemple `secrets.enc.yaml`), et le fichier en clair est exclu par .gitignore. Le chiffrement est désactivé par défaut ; rien ne change tant que vous ne l’activez pas ici.\n\n- Laissez la clé age vide pour conserver la clé enregistrée. Si aucune clé n’est encore enregistrée, une nouvelle paire de clés est générée et affichée une seule fois.\n- Saisir une autre clé rechiffre les fichiers chiffrés pour celle-ci et les commite. Les commits antérieurs restent lisibles uniquement avec l’ancienne clé ; conservez-la donc tant que vous avez besoin de cet historique.\n- Désactiver le chiffrement conserve la clé et ne modifie aucun fichier.\n\nLe programme `sops` doit être installé sur l’hôte Home Assistant.",
+        "data": {
+          "sops_enabled": "Chiffrer les secrets avec SOPS",
+          "sops_age_key": "Clé secrète age",
+          "sops_age_recipient": "Destinataire age (clé publique)",
+          "sops_secrets_files": "Fichiers de secrets",
+          "sops_binary_path": "Chemin du programme sops"
+        },
+        "data_description": {
+          "sops_age_key": "Commence par AGE-SECRET-KEY-1. La clé enregistrée n’est jamais affichée ici ; laissez le champ vide pour la conserver.",
+          "sops_age_recipient": "Commence par age1. Laissez-le inchangé pour le dériver de la clé.",
+          "sops_secrets_files": "Un chemin ou motif glob relatif au dépôt par ligne, par exemple `secrets.yaml` ou `esphome/secrets.yaml`. Laissez vide pour les valeurs par défaut.",
+          "sops_binary_path": "Chemin absolu de l’exécutable sops. Laissez vide pour utiliser sops depuis le PATH."
+        }
+      },
+      "sops_key_generated": {
+        "title": "Sauvegardez votre nouvelle clé age",
+        "description": "Une nouvelle paire de clés age a été générée. **La clé secrète n’est affichée qu’une seule fois.** Enregistrez-la dans un gestionnaire de mots de passe ou à un autre endroit sûr avant de continuer. Sans elle, les secrets chiffrés de votre dépôt ne peuvent pas être déchiffrés, par exemple après une réinstallation de Home Assistant.\n\nClé secrète :\n```\n{secret_key}\n```\n\nDestinataire (clé publique) :\n```\n{recipient}\n```\n\nValidez pour activer le chiffrement avec cette clé."
       }
     },
     "error": {
@@ -191,7 +213,15 @@
       "signing_key_not_found": "La clé de signature est introuvable ou illisible. Saisissez le chemin absolu d’un fichier de clé privée lisible.",
       "signing_not_supported": "La signature SSH des commits nécessite Git 2.34 ou plus récent et ssh-keygen sur l’hôte Home Assistant.",
       "signing_key_not_ignored": "La clé de signature se trouve dans le dépôt et pourrait être commitée. Excluez-la dans .gitignore (par exemple `.ssh/`) et assurez-vous qu’elle n’est pas suivie.",
-      "signing_test_failed": "Une signature de test avec cette clé a échoué. Utilisez une clé SSH privée sans phrase secrète et vérifiez ses permissions de fichier."
+      "signing_test_failed": "Une signature de test avec cette clé a échoué. Utilisez une clé SSH privée sans phrase secrète et vérifiez ses permissions de fichier.",
+      "invalid_age_secret_key": "Clé secrète age invalide. Elle doit commencer par AGE-SECRET-KEY-1 et avoir une somme de contrôle valide.",
+      "invalid_age_recipient": "Destinataire age invalide. Il doit commencer par age1 et avoir une somme de contrôle valide.",
+      "sops_recipient_mismatch": "Ce destinataire n’appartient pas à la clé age. Videz le champ pour le dériver de la clé.",
+      "sops_secrets_files_invalid": "Utilisez des chemins relatifs au dépôt : pas de chemins absolus ni de '..'.",
+      "sops_binary_path_invalid": "Aucun fichier exécutable n’existe à ce chemin.",
+      "sops_key_change_requires_enabled": "Pour changer la clé age, réactivez d’abord le chiffrement avec la clé enregistrée (laissez le champ de la clé vide), puis saisissez la nouvelle clé.",
+      "sops_not_loaded": "L’intégration n’est pas chargée. Rechargez-la avant de changer la clé age.",
+      "sops_rotation_failed": "La clé age n’a pas pu être changée ; la clé enregistrée reste utilisée. Consultez les journaux."
     },
     "abort": {
       "restore_preview_missing": "L’aperçu a expiré. Recommencez la restauration.",

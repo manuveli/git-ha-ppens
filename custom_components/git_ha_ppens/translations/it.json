@@ -82,7 +82,8 @@
           "general": "Impostazioni generali",
           "gitignore": "Modifica .gitignore",
           "restore": "Ripristina configurazione",
-          "signing": "Firma dei commit"
+          "signing": "Firma dei commit",
+          "sops": "Crittografia dei segreti (SOPS)"
         }
       },
       "restore": {"title": "Ripristina configurazione", "menu_options": {"restore_recent": "Scegli un commit recente", "restore_sha": "Inserisci lo SHA di un commit precedente"}},
@@ -167,6 +168,27 @@
           "commit_signing": "Richiede Git 2.34 o successivo e ssh-keygen sull’host di Home Assistant.",
           "signing_key_path": "Percorso assoluto della chiave privata. Una chiave all’interno del repository deve essere esclusa tramite .gitignore."
         }
+      },
+      "sops": {
+        "title": "Crittografia dei segreti (SOPS)",
+        "description": "Cifra i file dei segreti con SOPS e age prima che vengano inclusi in un commit. Git salva quindi solo una copia cifrata accanto a ogni file (per esempio `secrets.enc.yaml`), e il file in chiaro viene escluso tramite .gitignore. La crittografia è disattivata per impostazione predefinita; non cambia nulla finché non la attivi qui.\n\n- Lascia vuota la chiave age per mantenere la chiave salvata. Se non ne è ancora salvata nessuna, viene generata una nuova coppia di chiavi e mostrata una sola volta.\n- Inserendo un’altra chiave, i file cifrati vengono cifrati di nuovo per essa e inclusi in un commit. I commit precedenti restano leggibili solo con la vecchia chiave, quindi conservala finché ti serve quella cronologia.\n- Disattivare la crittografia mantiene la chiave e non modifica alcun file.\n\nIl programma `sops` deve essere installato sull’host di Home Assistant.",
+        "data": {
+          "sops_enabled": "Cifra i segreti con SOPS",
+          "sops_age_key": "Chiave segreta age",
+          "sops_age_recipient": "Destinatario age (chiave pubblica)",
+          "sops_secrets_files": "File dei segreti",
+          "sops_binary_path": "Percorso del programma sops"
+        },
+        "data_description": {
+          "sops_age_key": "Inizia con AGE-SECRET-KEY-1. La chiave salvata non viene mai mostrata qui; lascia il campo vuoto per mantenerla.",
+          "sops_age_recipient": "Inizia con age1. Lascialo invariato per ricavarlo dalla chiave.",
+          "sops_secrets_files": "Un percorso o pattern glob relativo al repository per riga, per esempio `secrets.yaml` o `esphome/secrets.yaml`. Lascia vuoto per i valori predefiniti.",
+          "sops_binary_path": "Percorso assoluto dell’eseguibile sops. Lascia vuoto per usare sops dal PATH."
+        }
+      },
+      "sops_key_generated": {
+        "title": "Fai un backup della nuova chiave age",
+        "description": "È stata generata una nuova coppia di chiavi age. **Questa è l’unica volta in cui la chiave segreta viene mostrata.** Salvala in un gestore di password o in un altro luogo sicuro prima di continuare. Senza di essa i segreti cifrati nel tuo repository non possono essere decifrati, per esempio dopo aver reinstallato Home Assistant.\n\nChiave segreta:\n```\n{secret_key}\n```\n\nDestinatario (chiave pubblica):\n```\n{recipient}\n```\n\nInvia per attivare la crittografia con questa chiave."
       }
     },
     "error": {
@@ -188,7 +210,15 @@
       "signing_key_not_found": "La chiave di firma non è stata trovata o non è leggibile. Inserisci il percorso assoluto di un file di chiave privata leggibile.",
       "signing_not_supported": "La firma SSH dei commit richiede Git 2.34 o successivo e ssh-keygen sull’host di Home Assistant.",
       "signing_key_not_ignored": "La chiave di firma si trova nel repository e potrebbe essere inclusa in un commit. Escludila in .gitignore (ad esempio `.ssh/`) e assicurati che non sia tracciata.",
-      "signing_test_failed": "Una firma di prova con questa chiave non è riuscita. Usa una chiave SSH privata senza passphrase e controlla i permessi del file."
+      "signing_test_failed": "Una firma di prova con questa chiave non è riuscita. Usa una chiave SSH privata senza passphrase e controlla i permessi del file.",
+      "invalid_age_secret_key": "Chiave segreta age non valida. Deve iniziare con AGE-SECRET-KEY-1 e avere un checksum valido.",
+      "invalid_age_recipient": "Destinatario age non valido. Deve iniziare con age1 e avere un checksum valido.",
+      "sops_recipient_mismatch": "Questo destinatario non appartiene alla chiave age. Svuota il campo per ricavarlo dalla chiave.",
+      "sops_secrets_files_invalid": "Usa percorsi relativi al repository: niente percorsi assoluti e niente '..'.",
+      "sops_binary_path_invalid": "In questo percorso non esiste alcun file eseguibile.",
+      "sops_key_change_requires_enabled": "Per cambiare la chiave age, riattiva prima la crittografia con la chiave salvata (lascia vuoto il campo della chiave), poi inserisci la nuova chiave.",
+      "sops_not_loaded": "L’integrazione non è caricata. Ricaricala prima di cambiare la chiave age.",
+      "sops_rotation_failed": "Non è stato possibile cambiare la chiave age; resta in uso la chiave salvata. Controlla i log."
     },
     "abort": {
       "restore_preview_missing": "L’anteprima è scaduta. Riavvia il ripristino.",
