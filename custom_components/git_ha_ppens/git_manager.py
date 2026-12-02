@@ -28,6 +28,7 @@ from .const import (
     SSH_SIGNING_MIN_GIT_VERSION,
     is_local_http_remote_url,
 )
+from .sops_manager import SopsError, SopsManager
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -372,6 +373,31 @@ class PreDeployCheckError(GitError):
         super().__init__(f"Pre-deploy check failed: {joined}")
 
 
+class SecretsError(GitError):
+    """Raised when a SOPS/age secrets operation fails during a Git operation.
+
+    Wraps the underlying SopsError so every caller that already handles
+    GitError (coordinator, commit/push services) reacts to secrets failures
+    too, instead of letting them surface as unhandled exceptions.
+    """
+
+
+class TrackedPlaintextSecretError(SecretsError):
+    """Raised when plaintext secret files are tracked while SOPS is enabled.
+
+    .gitignore has no effect on tracked files, so committing would capture
+    every later plaintext edit. Untracking is left to an explicit repair.
+    """
+
+    def __init__(self, paths: list[str]) -> None:
+        """Initialize with the tracked plaintext secret paths."""
+        self.paths = list(paths)
+        super().__init__(
+            "Refusing to commit: plaintext secret file(s) are tracked in Git "
+            "while SOPS encryption is enabled: " + ", ".join(self.paths)
+        )
+
+
 class RestoreError(GitError):
     """Base error for snapshot restore operations."""
 
@@ -408,23 +434,37 @@ class GitManager:
         git_email: str = "",
         *,
         signing_key_path: str | None = None,
+        sops_manager: SopsManager | None = None,
     ) -> None:
         """Initialize the git manager.
 
         Args:
             signing_key_path: SSH key used to sign every commit this manager
                 creates. None (the default) leaves Git's behavior untouched.
+            sops_manager: Encrypts configured secret files before commits.
+                None (the default) leaves Git's behavior untouched.
         """
         self._repo_path = repo_path
         self._git_user = git_user
         self._git_email = git_email
         self._signing_key_path = signing_key_path or None
         self._signing_failure: str | None = None
+        self._sops_manager = sops_manager
 
     @property
     def repo_path(self) -> str:
         """Return the repository path."""
         return self._repo_path
+
+    @property
+    def sops_manager(self) -> SopsManager | None:
+        """Return the SOPS manager, or None when SOPS is disabled."""
+        return self._sops_manager
+
+    @sops_manager.setter
+    def sops_manager(self, manager: SopsManager | None) -> None:
+        """Set or clear the SOPS manager."""
+        self._sops_manager = manager
 
     @property
     def signing_enabled(self) -> bool:
@@ -1261,16 +1301,136 @@ class GitManager:
                 raise
             await self._recover_index_lock_and_retry(err)
 
+    async def get_tracked_plain_secrets(self) -> list[str]:
+        """Return configured plaintext secret paths present in the Git index.
+
+        Uses ``ls-files -z`` so paths Git would otherwise quote (non-ASCII,
+        quotes, control characters) are returned verbatim.
+        """
+        if self._sops_manager is None:
+            return []
+        output = await self._run_git("ls-files", "-z")
+        return sorted(
+            path
+            for path in output.split("\x00")
+            if path and self._sops_manager.is_plain_secret_path(path)
+        )
+
+    async def untrack_plain_secrets(self) -> list[str]:
+        """Remove tracked plaintext secrets from the index, never from disk.
+
+        Only the repair flow calls this. The old plaintext stays in Git
+        history.
+        """
+        await self.assert_repository_layout_safe()
+        tracked = await self.get_tracked_plain_secrets()
+        await self._unstage_paths(tracked)
+        if tracked:
+            _LOGGER.warning(
+                "Untracked %d plaintext secret file(s) from the Git index; "
+                "files on disk were preserved, old content remains in history: %s",
+                len(tracked),
+                ", ".join(tracked),
+            )
+        return tracked
+
+    async def _unstage_paths(self, paths: Sequence[str]) -> None:
+        """Remove paths from the index in batches, keeping them on disk."""
+        for offset in range(0, len(paths), 100):
+            batch = paths[offset : offset + 100]
+            await self._run_git("rm", "--cached", "-f", "-q", "--", *batch)
+
+    async def _protect_sops_plaintext_secrets(self) -> None:
+        """Encrypt configured secrets and make sure their plaintext stays out.
+
+        Order matters: tracked plaintext secrets are refused before anything
+        is written, so a refused commit leaves no sidecar or .gitignore change
+        behind. Then changed secrets are encrypted, and every plaintext path
+        must be ignored; a missing rule is added, and a path that a custom
+        .gitignore re-includes refuses the commit.
+
+        Raises:
+            TrackedPlaintextSecretError: If a plaintext secret is tracked.
+            SecretsError: If encryption fails or a path cannot be ignored.
+        """
+        if self._sops_manager is None:
+            return
+
+        tracked = await self.get_tracked_plain_secrets()
+        if tracked:
+            raise TrackedPlaintextSecretError(tracked)
+
+        try:
+            await self._sops_manager.sync_secrets_to_encrypted()
+            plain_paths = await asyncio.to_thread(
+                self._sops_manager.resolve_plain_secret_files
+            )
+        except (SopsError, OSError) as err:
+            raise SecretsError(f"Could not encrypt secrets: {err}") from err
+
+        unignored = [
+            path for path in plain_paths if not await self._is_path_ignored(path)
+        ]
+        if not unignored:
+            return
+
+        await self.ensure_gitignore_patterns(
+            {f"/{path}": path for path in unignored},
+            comment=(
+                "# SOPS-managed plaintext secrets (added by git-ha-ppens) "
+                "- never commit these"
+            ),
+        )
+        remaining = [
+            path for path in unignored if not await self._is_path_ignored(path)
+        ]
+        if remaining:
+            raise SecretsError(
+                "Refusing to commit: plaintext secret file(s) are still not "
+                "covered by .gitignore after adding ignore rules: "
+                + ", ".join(remaining)
+                + ". Remove the .gitignore rule that re-includes them "
+                "(a pattern starting with '!')."
+            )
+
+    async def _assert_no_plain_secrets_staged(self) -> None:
+        """Unstage plaintext secrets that reached the index after the checks.
+
+        A secret created while staging, or a .gitignore negation added
+        concurrently, can slip past ``_protect_sops_plaintext_secrets``.
+        Those paths were not in the index before staging, so removing them
+        restores their previous index state.
+
+        Raises:
+            SecretsError: If any plaintext secret was staged.
+        """
+        staged = await self.get_tracked_plain_secrets()
+        if not staged:
+            return
+        await self._unstage_paths(staged)
+        raise SecretsError(
+            "Refusing to commit: plaintext secret file(s) were staged after "
+            "the SOPS checks and have been unstaged again: " + ", ".join(staged)
+        )
+
     async def commit(self, message: str | None = None) -> CommitInfo | None:
         """Stage all changes and create a commit.
+
+        With SOPS enabled, secrets are encrypted first and a plaintext secret
+        never reaches the commit.
 
         Args:
             message: Commit message. If None, auto-generates one.
 
         Returns:
             CommitInfo for the new commit, or None if nothing to commit.
+
+        Raises:
+            TrackedPlaintextSecretError: If a plaintext secret is tracked.
+            SecretsError: If SOPS fails or a plaintext secret would be staged.
         """
         await self.assert_repository_layout_safe()
+        await self._protect_sops_plaintext_secrets()
 
         # Check for changes
         porcelain = await self._run_git("status", "--porcelain")
@@ -1284,6 +1444,8 @@ class GitManager:
 
         # Stage all changes (respecting .gitignore)
         await self._stage_all_with_index_lock_recovery()
+        if self._sops_manager is not None:
+            await self._assert_no_plain_secrets_staged()
         changed_files_output = await self._run_git(
             "diff", "--cached", "--name-only"
         )
@@ -2239,6 +2401,16 @@ class GitManager:
                     (".yaml", ".yml", ".json", ".conf", ".cfg", ".ini", ".txt", ".env")
                 )
             ]
+            if self._sops_manager is not None:
+                # SOPS sidecars and .sops.yaml hold only ciphertext and keys'
+                # public halves; their metadata would be false positives.
+                filepaths = [
+                    fp
+                    for fp in filepaths
+                    if not fp.endswith(
+                        (".enc.yaml", ".enc.yml", ".enc.json", ".sops.yaml", ".sops.yml")
+                    )
+                ]
 
             if filepaths:
                 findings = await asyncio.to_thread(
