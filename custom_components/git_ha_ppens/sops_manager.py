@@ -335,6 +335,8 @@ class SopsManager:
         # Hash cache to track plain secret file modifications and prevent unnecessary re-encryption
         self._plain_hashes: dict[str, str] = {}
         self._load_cached_hashes()
+        # Hash cache entries as they were at the last backup, for rollback
+        self._backup_hashes: dict[str, str | None] = {}
 
         # If recipient is missing but secret key is present, auto-derive recipient
         if not self._age_recipient and self._age_key:
@@ -886,7 +888,7 @@ class SopsManager:
 
         Raises:
             SopsDecryptionError: If decryption, validation or writing fails,
-                or the plaintext path is a symlink.
+                or the sidecar or plaintext path is reached through a symlink.
         """
         enc_file = self._repo_path / enc_relative_path
         if not enc_file.is_file():
@@ -900,10 +902,11 @@ class SopsManager:
 
         target_rel = plain_relative_path or self.get_plain_relative_path(enc_relative_path)
         plain_file = self._repo_path / target_rel
-        if plain_file.is_symlink():
-            raise SopsDecryptionError(
-                f"Refusing to replace symlink '{target_rel}' with decrypted content."
-            )
+        for rel_path in (enc_relative_path, target_rel):
+            if self._is_reached_through_symlink(rel_path):
+                raise SopsDecryptionError(
+                    f"Refusing to decrypt: '{rel_path}' is reached through a symlink."
+                )
 
         # The envelope (the .enc.* file itself) is always YAML/JSON; the
         # content it wraps may not be. Passing --output-type explicitly makes
@@ -1168,9 +1171,12 @@ class SopsManager:
           a remote pushes, even one outside the user's configured secrets, which
           may not be covered by the .gitignore protection this integration adds.
 
+        Sidecars reached through a symlink are skipped with a warning.
+
         Returns a list of tuples: (enc_relative_path, plain_relative_path).
         """
         pairs: dict[str, str] = {}
+        linked: set[str] = set()
         patterns = files if files is not None else self._secrets_files
 
         for pattern in patterns:
@@ -1185,10 +1191,15 @@ class SopsManager:
                         enc_rel = str(path.relative_to(self._repo_path))
                     except ValueError:
                         continue
-                    if not enc_rel.startswith((".git", ".storage")):
-                        pairs[enc_rel] = self._plain_path_for_pattern(
-                            enc_rel, pattern
-                        )
+                    if enc_rel.startswith((".git", ".storage")):
+                        continue
+                    if self._is_reached_through_symlink(enc_rel):
+                        linked.add(enc_rel)
+                        continue
+                    pairs[enc_rel] = self._plain_path_for_pattern(enc_rel, pattern)
+
+        for enc_rel in sorted(linked):
+            _LOGGER.warning("Ignoring '%s': it is reached through a symlink", enc_rel)
 
         return sorted(pairs.items())
 
@@ -1246,8 +1257,9 @@ class SopsManager:
 
         Covers existing plain secrets and the plain targets of all encrypted
         sidecars. Returns a dictionary mapping relative plain paths to their
-        bytes, or None if the file did not exist. Symlinks are left out:
-        decryption never replaces them.
+        bytes, or None if the file did not exist. Paths reached through a
+        symlink are left out: decryption never writes to them. The hash cache
+        entry of each path is remembered for restore_plain_secrets_backup().
 
         Raises:
             SopsError: If an existing file cannot be read. Rollback would
@@ -1263,7 +1275,7 @@ class SopsManager:
         for plain_rel in sorted(plain_paths):
             plain_file = self._repo_path / plain_rel
             try:
-                if plain_file.is_symlink():
+                if self._is_reached_through_symlink(plain_rel):
                     continue
                 backup[plain_rel] = plain_file.read_bytes()
             except (FileNotFoundError, NotADirectoryError):
@@ -1272,6 +1284,7 @@ class SopsManager:
                 raise SopsError(
                     f"Could not back up secret file '{plain_rel}': {err}"
                 ) from err
+        self._backup_hashes = {rel: self._plain_hashes.get(rel) for rel in backup}
         return backup
 
     def restore_plain_secrets_backup(
@@ -1279,34 +1292,40 @@ class SopsManager:
     ) -> None:
         """Restore plain secret files from a previous backup snapshot.
 
-        The hash cache entry of each restored file is reset to the restored
-        content, so it is not encrypted again without a real change. A failure
-        never stops the remaining files from being restored.
+        Restored files are written with mode 0600. The hash cache entry of
+        each restored file is put back to its value at backup time, so an edit
+        that was not yet encrypted then is still seen as a change. Nothing is
+        written or deleted through a symlink. A failure never stops the
+        remaining files from being restored.
 
         Raises:
-            SopsError: After all files were tried, if .git is not a directory
-                and at least one file could therefore not be written.
+            SopsError: After all files were tried, naming every file that
+                could not be restored. The backup may hold the only copy of
+                those secrets. Callers rolling back after another error must
+                log this one loudly and not let it mask the original error.
         """
-        failure: SopsError | None = None
+        failures: list[str] = []
         for plain_rel, content in backup.items():
             plain_file = self._repo_path / plain_rel
             try:
+                if self._is_reached_through_symlink(plain_rel):
+                    raise SopsError("path is reached through a symlink")
                 if content is None:
                     if plain_file.is_file():
                         plain_file.unlink()
-                    self._plain_hashes.pop(plain_rel, None)
                 else:
                     plain_file.parent.mkdir(parents=True, exist_ok=True)
                     self._replace_with_private_file(plain_file, content)
-                    self._plain_hashes[plain_rel] = hashlib.sha256(content).hexdigest()
             except (OSError, SopsError) as err:
-                _LOGGER.error(
-                    "Failed to restore plain secret '%s' during rollback: %s",
-                    plain_rel,
-                    err,
-                )
-                if isinstance(err, SopsError):
-                    failure = err
+                failures.append(f"'{plain_rel}' ({err})")
+                continue
+
+            previous_hash = self._backup_hashes.get(plain_rel)
+            if previous_hash is None:
+                self._plain_hashes.pop(plain_rel, None)
+            else:
+                self._plain_hashes[plain_rel] = previous_hash
+
         self._save_cached_hashes()
-        if failure is not None:
-            raise failure
+        if failures:
+            raise SopsError(f"Could not restore secret files: {'; '.join(failures)}")
