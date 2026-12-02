@@ -84,6 +84,7 @@ from .git_manager import (
     GitManager,
     IndexLockError,
     PreDeployCheckError,
+    SecretsError,
     UnsafeRepositoryLayoutError,
 )
 from .index_lock import (
@@ -409,28 +410,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ) from err
 
     if not gitignore_initialized:
-        if gitignore_updated and await git_manager.has_commits():
-            try:
-                await git_manager.apply_gitignore()
-            except UnsafeRepositoryLayoutError as err:
-                create_repository_layout_issue_from_error(
-                    hass, entry.entry_id, err
-                )
-                paths = ", ".join(err.paths[:5])
-                raise ConfigEntryError(
-                    "Setup was intentionally blocked to prevent an incomplete "
-                    "Git backup. Open Settings > System > Repairs and resolve "
-                    f"the embedded repository ({paths})."
-                ) from None
-            except GitError as err:
-                create_tracked_secrets_issue_from_error(
-                    hass, entry.entry_id, err
-                )
-                _LOGGER.warning("Failed to apply .gitignore: %s", err)
+        gitignore_applied = True
+        # With SOPS a refused apply is retried at the next setup, when the
+        # rules are no longer new.
+        if (
+            gitignore_updated or git_manager.sops_enabled
+        ) and await git_manager.has_commits():
+            gitignore_applied = await _async_apply_gitignore(
+                hass, entry.entry_id, git_manager
+            )
 
-        hass.config_entries.async_update_entry(
-            entry, data={**data, CONF_GITIGNORE_INITIALIZED: True}
-        )
+        if gitignore_applied:
+            hass.config_entries.async_update_entry(
+                entry, data={**data, CONF_GITIGNORE_INITIALIZED: True}
+            )
 
     await async_migrate_backup_gitignore(hass, entry, git_manager)
 
@@ -773,6 +766,31 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     delete_large_git_garbage_issue(hass, entry.entry_id)
     delete_commit_signing_issue(hass, entry.entry_id)
     delete_tracked_secrets_issue(hass, entry.entry_id)
+
+
+async def _async_apply_gitignore(
+    hass: HomeAssistant, entry_id: str, git_manager: GitManager
+) -> bool:
+    """Apply .gitignore to the index; return False if SOPS refused it.
+
+    Raises:
+        ConfigEntryError: If an embedded repository makes the layout unsafe.
+    """
+    try:
+        await git_manager.apply_gitignore()
+    except UnsafeRepositoryLayoutError as err:
+        create_repository_layout_issue_from_error(hass, entry_id, err)
+        paths = ", ".join(err.paths[:5])
+        raise ConfigEntryError(
+            "Setup was intentionally blocked to prevent an incomplete "
+            "Git backup. Open Settings > System > Repairs and resolve "
+            f"the embedded repository ({paths})."
+        ) from None
+    except GitError as err:
+        create_tracked_secrets_issue_from_error(hass, entry_id, err)
+        _LOGGER.warning("Failed to apply .gitignore: %s", err)
+        return not isinstance(err, SecretsError)
+    return True
 
 
 def _register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
