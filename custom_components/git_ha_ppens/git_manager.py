@@ -1576,6 +1576,12 @@ class GitManager:
                 await self.reset_hard(head)
         except GitError as err:
             _LOGGER.error("Could not roll back the merge to %s: %s", head[:8], err)
+        await self._restore_plain_secrets_after_failure(backup)
+
+    async def _restore_plain_secrets_after_failure(
+        self, backup: dict[str, bytes | None]
+    ) -> None:
+        """Put back backed-up plaintext secrets; log instead of raising."""
         try:
             await asyncio.to_thread(
                 self._sops_manager.restore_plain_secrets_backup, backup
@@ -1583,8 +1589,8 @@ class GitManager:
         except SopsError as err:
             _LOGGER.error(
                 "Could not restore plaintext secret files after a failed "
-                "merge. Their previous content may be lost; restore them "
-                "from a backup: %s",
+                "merge or restore. Their previous content may be lost; "
+                "restore them from a backup: %s",
                 err,
             )
 
@@ -2269,9 +2275,42 @@ class GitManager:
                 continue
         return additions, deletions, binary_files
 
+    async def _assert_no_plain_secrets_in_tree(self, target_hash: str) -> None:
+        """Refuse a restore target whose tree tracks a plaintext secret.
+
+        Restoring it would commit that plaintext again. Symbolic links
+        (mode 120000) are skipped, as in ``get_tracked_plain_secrets``.
+
+        Raises:
+            InvalidRestoreTargetError: If the tree tracks a plaintext secret.
+        """
+        if self._sops_manager is None:
+            return
+        output = await self._run_git("ls-tree", "-r", "-z", target_hash)
+        paths: list[str] = []
+        for entry in output.split("\x00"):
+            # "<mode> <type> <object>\t<path>"
+            info, separator, path = entry.partition("\t")
+            if not separator or info.startswith("120000 "):
+                continue
+            if self._sops_manager.is_plain_secret_path(path):
+                paths.append(path)
+        if paths:
+            raise InvalidRestoreTargetError(
+                "The selected commit tracks plaintext secret file(s) and "
+                "cannot be restored while SOPS encryption is enabled: "
+                + ", ".join(paths)
+            )
+
     async def get_restore_preview(self, commit_ref: str) -> RestorePreview:
-        """Build a non-mutating preview of restoring a historical commit."""
+        """Build a non-mutating preview of restoring a historical commit.
+
+        Raises:
+            InvalidRestoreTargetError: If the target is invalid, matches HEAD,
+                or tracks a plaintext secret while SOPS is enabled.
+        """
         target = await self.resolve_restore_target(commit_ref)
+        await self._assert_no_plain_secrets_in_tree(target.hash)
         source_head = await self.get_head_sha()
         commits = await self._get_restore_commits(target.hash, source_head)
         changed_files = await self._get_restore_file_changes(
@@ -2300,13 +2339,29 @@ class GitManager:
         expected_head: str,
         validate: Callable[[], Awaitable[list[str]]] | None = None,
     ) -> RestoreResult:
-        """Restore a historical tree as a new commit without rewriting history."""
+        """Restore a historical tree as a new commit without rewriting history.
+
+        With SOPS enabled, pending secret edits are encrypted first, so they
+        show up as local changes and refuse the restore. The restored sidecars
+        are decrypted; if anything fails, HEAD and the plaintext secrets are
+        both rolled back.
+
+        Raises:
+            InvalidRestoreTargetError: If the target is invalid or tracks a
+                plaintext secret while SOPS is enabled.
+            DirtyWorkingTreeError: If there are local changes.
+            StaleRestorePreviewError: If HEAD changed since the preview.
+            RestoreValidationError: If validation fails (after rolling back).
+            TrackedPlaintextSecretError: If a plaintext secret is tracked.
+            SecretsError: If SOPS fails (after rolling back).
+        """
         await self.assert_repository_layout_safe()
         current_head = await self.get_head_sha()
         if current_head != expected_head:
             raise StaleRestorePreviewError(
                 "Repository history changed after the restore preview was created"
             )
+        await self._protect_sops_plaintext_secrets()
         if not await self.is_worktree_clean():
             raise DirtyWorkingTreeError(
                 "Commit, sync, or discard all local changes before restoring"
@@ -2321,6 +2376,8 @@ class GitManager:
         original_head = current_head
         restore_verified = False
         restore_commit: CommitInfo | None = None
+        plain_secrets_backup = await self._backup_plain_secrets()
+        rollback_backup = plain_secrets_backup
         try:
             await self._run_git(
                 "read-tree", "--reset", "-u", preview.target.hash
@@ -2332,6 +2389,12 @@ class GitManager:
                 raise InvalidRestoreTargetError(
                     "The selected commit has the same tracked file tree as HEAD"
                 )
+
+            if plain_secrets_backup is not None:
+                rollback_backup = await self._with_merged_sidecar_targets(
+                    plain_secrets_backup
+                )
+                await self._apply_merged_secrets(plain_secrets_backup)
 
             if validate is not None:
                 errors = await validate()
@@ -2367,6 +2430,10 @@ class GitManager:
                         "Could not roll back failed restore to %s: %s",
                         original_head[:8],
                         rollback_err,
+                    )
+                if rollback_backup is not None:
+                    await asyncio.shield(
+                        self._restore_plain_secrets_after_failure(rollback_backup)
                     )
             raise
 
