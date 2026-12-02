@@ -27,6 +27,7 @@ from .const import (
     DEFAULT_TOKEN_AUTH_USERNAME,
     DOMAIN,
     REPAIR_REMOTE_AUTHENTICATION,
+    REPAIR_TRACKED_PLAINTEXT_SECRET,
     REPAIR_UNSAFE_REPOSITORY_LAYOUT,
 )
 from .git_manager import GitError, GitManager, RemoteAuthenticationError
@@ -38,8 +39,15 @@ from .repository_migration import (
     async_assess_esphome_repository_migration,
     async_migrate_esphome_repository,
 )
+from .tracked_secrets import (
+    async_create_sops_manager,
+    delete_tracked_secrets_issue,
+    format_tracked_paths,
+)
 
 _CONFIRM_ESPHOME_STOPPED = "confirm_esphome_stopped"
+_CONFIRM_UNTRACK_SECRETS = "confirm_untrack_secrets"
+_UNTRACK_SECRETS_COMMIT_MESSAGE = "Auto: stop tracking plaintext secret files"
 _MIGRATION_LOCKS = f"{DOMAIN}_repository_migration_locks"
 
 _LOGGER = logging.getLogger(__name__)
@@ -69,15 +77,17 @@ class UnsafeRepositoryLayoutRepair(RepairsFlow):
         prefix = f"{REPAIR_UNSAFE_REPOSITORY_LAYOUT}_"
         return self.issue_id.removeprefix(prefix)
 
-    def _manager(self) -> GitManager | None:
+    async def _async_manager(self) -> GitManager | None:
         """Build a manager from the current config entry."""
         entry = self.hass.config_entries.async_get_entry(self.entry_id)
         if entry is None:
             return None
+        # The migration stages files, so it must see the SOPS secret list.
         return GitManager(
             entry.data[CONF_REPO_PATH],
             entry.data.get(CONF_GIT_USER, ""),
             entry.data.get(CONF_GIT_EMAIL, ""),
+            sops_manager=await async_create_sops_manager(self.hass, entry.data),
         )
 
     def _migration_lock(self) -> asyncio.Lock:
@@ -100,7 +110,7 @@ class UnsafeRepositoryLayoutRepair(RepairsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
         """Offer only repair paths that are safe for the current layout."""
-        manager = self._manager()
+        manager = await self._async_manager()
         if manager is None:
             return self.async_abort(reason="entry_removed")
         assessment = await self._assess(manager)
@@ -125,7 +135,7 @@ class UnsafeRepositoryLayoutRepair(RepairsFlow):
     ) -> RepairsFlowResult:
         """Confirm ownership is quiescent, then perform the migration."""
         errors: dict[str, str] = {}
-        manager = self._manager()
+        manager = await self._async_manager()
         if manager is None:
             return self.async_abort(reason="entry_removed")
 
@@ -195,7 +205,7 @@ class UnsafeRepositoryLayoutRepair(RepairsFlow):
     ) -> RepairsFlowResult:
         """Recheck the layout after the user completes the manual repair."""
         errors: dict[str, str] = {}
-        manager = self._manager()
+        manager = await self._async_manager()
         if manager is None:
             return self.async_abort(reason="entry_removed")
 
@@ -338,6 +348,81 @@ class RemoteAuthenticationRepair(RepairsFlow):
         )
 
 
+class TrackedPlaintextSecretRepair(RepairsFlow):
+    """Stop tracking plaintext secrets so they can be committed encrypted."""
+
+    def __init__(
+        self,
+        issue_id: str,
+        data: dict[str, str | int | float | None] | None,
+    ) -> None:
+        """Initialize the repair flow."""
+        super().__init__()
+        self.issue_id = issue_id
+        self.data = data
+
+    @property
+    def entry_id(self) -> str:
+        """Return the affected config entry ID."""
+        if isinstance(self.data, dict) and isinstance(
+            self.data.get("entry_id"), str
+        ):
+            return cast(str, self.data["entry_id"])
+        prefix = f"{REPAIR_TRACKED_PLAINTEXT_SECRET}_"
+        return self.issue_id.removeprefix(prefix)
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> RepairsFlowResult:
+        """Confirm, then untrack the secrets and commit under the Git lock."""
+        runtime = self.hass.data.get(DOMAIN, {}).get(self.entry_id)
+        coordinator = (
+            runtime.get("coordinator") if isinstance(runtime, dict) else None
+        )
+        if coordinator is None:
+            return self.async_abort(reason="integration_not_loaded")
+        manager: GitManager = coordinator.git_manager
+        if not manager.sops_enabled:
+            return self.async_abort(reason="sops_disabled")
+
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if not user_input.get(_CONFIRM_UNTRACK_SECRETS, False):
+                errors["base"] = "confirm_required"
+            else:
+                try:
+                    async with coordinator.git_lock:
+                        await manager.untrack_plain_secrets()
+                        await manager.commit(_UNTRACK_SECRETS_COMMIT_MESSAGE)
+                except GitError as err:
+                    _LOGGER.warning(
+                        "Could not stop tracking plaintext secrets: %s", err
+                    )
+                    errors["base"] = "untrack_failed"
+                else:
+                    delete_tracked_secrets_issue(self.hass, self.entry_id)
+                    await coordinator.async_request_refresh()
+                    return self.async_create_entry(title="", data={})
+
+        paths: list[str] = []
+        try:
+            paths = await manager.get_tracked_plain_secrets()
+        except GitError as err:
+            _LOGGER.warning("Could not list tracked plaintext secrets: %s", err)
+        else:
+            if not paths and not errors:
+                delete_tracked_secrets_issue(self.hass, self.entry_id)
+                return self.async_abort(reason="no_tracked_secrets")
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {vol.Required(_CONFIRM_UNTRACK_SECRETS, default=False): bool}
+            ),
+            errors=errors,
+            description_placeholders={"paths": format_tracked_paths(paths)},
+        )
+
+
 async def async_create_fix_flow(
     hass: HomeAssistant,
     issue_id: str,
@@ -350,4 +435,6 @@ async def async_create_fix_flow(
         return UnsafeRepositoryLayoutRepair(issue_id, data)
     if issue_id.startswith(f"{REPAIR_REMOTE_AUTHENTICATION}_"):
         return RemoteAuthenticationRepair(issue_id, data)
+    if issue_id.startswith(f"{REPAIR_TRACKED_PLAINTEXT_SECRET}_"):
+        return TrackedPlaintextSecretRepair(issue_id, data)
     raise ValueError(f"Unknown repair issue: {issue_id}")

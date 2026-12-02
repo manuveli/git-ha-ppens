@@ -103,6 +103,11 @@ from .repository_layout import (
     create_repository_layout_issue_from_error,
     delete_unsafe_repository_layout_issue,
 )
+from .tracked_secrets import (
+    async_create_sops_manager,
+    create_tracked_secrets_issue_from_error,
+    delete_tracked_secrets_issue,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -331,11 +336,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if data.get(CONF_COMMIT_SIGNING, DEFAULT_COMMIT_SIGNING)
         else ""
     )
+    # SOPS is opt-in as well: without it the manager gets no SOPS manager.
+    sops_manager = await async_create_sops_manager(hass, data)
+    if sops_manager is None:
+        delete_tracked_secrets_issue(hass, entry.entry_id)
     git_manager = GitManager(
         repo_path,
         git_user,
         git_email,
         signing_key_path=signing_key_path or None,
+        sops_manager=sops_manager,
     )
     if not git_manager.signing_enabled:
         delete_commit_signing_issue(hass, entry.entry_id)
@@ -413,6 +423,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     f"the embedded repository ({paths})."
                 ) from None
             except GitError as err:
+                create_tracked_secrets_issue_from_error(
+                    hass, entry.entry_id, err
+                )
                 _LOGGER.warning("Failed to apply .gitignore: %s", err)
 
         hass.config_entries.async_update_entry(
@@ -550,6 +563,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         create_push_rejected_issue_from_error(
                             hass, entry.entry_id, "initial_push", push_err
                         )
+                        create_tracked_secrets_issue_from_error(
+                            hass, entry.entry_id, push_err
+                        )
                         _LOGGER.warning(
                             "Initial push failed (will retry on next auto-push): %s",
                             push_err,
@@ -560,6 +576,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             create_repository_layout_issue_from_error(
                 hass, entry.entry_id, err
             )
+            create_tracked_secrets_issue_from_error(hass, entry.entry_id, err)
             if isinstance(err, IndexLockError) and err.requires_repair:
                 create_stale_index_lock_issue(
                     hass,
@@ -755,6 +772,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     delete_push_rejected_issue(hass, entry.entry_id)
     delete_large_git_garbage_issue(hass, entry.entry_id)
     delete_commit_signing_issue(hass, entry.entry_id)
+    delete_tracked_secrets_issue(hass, entry.entry_id)
 
 
 def _register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -823,6 +841,9 @@ def _register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
         except GitError as err:
             if coordinator is not None:
                 create_repository_layout_issue_from_error(
+                    hass, coordinator.entry_id, err
+                )
+                create_tracked_secrets_issue_from_error(
                     hass, coordinator.entry_id, err
                 )
                 if isinstance(err, IndexLockError) and err.requires_repair:
@@ -957,6 +978,9 @@ def _register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
                 )
                 create_push_rejected_issue_from_error(
                     hass, coordinator.entry_id, "sync", err
+                )
+                create_tracked_secrets_issue_from_error(
+                    hass, coordinator.entry_id, err
                 )
                 if isinstance(err, IndexLockError) and err.requires_repair:
                     create_stale_index_lock_issue(

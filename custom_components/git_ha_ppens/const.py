@@ -135,6 +135,7 @@ REPAIR_REMOTE_AUTHENTICATION_TOKEN: Final = "remote_authentication_failed_token"
 REPAIR_PUSH_REJECTED: Final = "push_rejected"
 REPAIR_LARGE_GIT_GARBAGE: Final = "large_git_garbage"
 REPAIR_COMMIT_SIGNING_FAILED: Final = "commit_signing_failed"
+REPAIR_TRACKED_PLAINTEXT_SECRET: Final = "tracked_plaintext_secret"
 
 # Reasons why a remote rejected a push. Each reason has its own repair
 # translation: f"{REPAIR_PUSH_REJECTED}_{reason}".
@@ -173,6 +174,11 @@ def large_git_garbage_issue_id(entry_id: str) -> str:
 def commit_signing_failed_issue_id(entry_id: str) -> str:
     """Return the entry-specific issue ID for a failed commit signature."""
     return f"{REPAIR_COMMIT_SIGNING_FAILED}_{entry_id}"
+
+
+def tracked_plaintext_secret_issue_id(entry_id: str) -> str:
+    """Return the entry-specific issue ID for a tracked plaintext secret."""
+    return f"{REPAIR_TRACKED_PLAINTEXT_SECRET}_{entry_id}"
 
 
 def is_local_network_host(host: str) -> bool:
