@@ -1408,6 +1408,9 @@ class GitManager:
         A secret whose sidecar Git ignores, such as one inside an ignored
         custom_components/ directory, is not encrypted: its sidecar could
         never be committed. Its plaintext is still checked like any other.
+        An existing sidecar is always kept up to date, even an ignored one:
+        it may be tracked, and decrypting it must never bring back older
+        content. Staging never adds an ignored sidecar that is not tracked.
 
         Raises:
             SecretsError: If a secret cannot be found or encrypted.
@@ -1418,13 +1421,13 @@ class GitManager:
             plain_paths = await asyncio.to_thread(
                 self._sops_manager.resolve_plain_secret_files
             )
-            to_encrypt = [
-                path
-                for path in plain_paths
-                if not await self._is_path_ignored(
-                    self._sops_manager.get_encrypted_relative_path(path)
-                )
-            ]
+            to_encrypt = []
+            for path in plain_paths:
+                enc_rel = self._sops_manager.get_encrypted_relative_path(path)
+                if os.path.isfile(
+                    os.path.join(self._repo_path, enc_rel)
+                ) or not await self._is_path_ignored(enc_rel):
+                    to_encrypt.append(path)
             await self._sops_manager.sync_secrets_to_encrypted(to_encrypt)
         except (SopsError, OSError) as err:
             raise SecretsError(f"Could not encrypt secrets: {err}") from err
