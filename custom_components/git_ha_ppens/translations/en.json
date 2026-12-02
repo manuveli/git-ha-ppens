@@ -230,7 +230,9 @@
       "sops_binary_path_invalid": "No executable file exists at this path.",
       "sops_key_change_requires_enabled": "To change the age key, first turn encryption on again with the stored key (leave the key field empty), then enter the new key.",
       "sops_not_loaded": "The integration is not loaded. Reload it before changing the age key.",
-      "sops_rotation_failed": "The age key could not be changed; the stored key stays in use. Check the Home Assistant logs."
+      "sops_rotation_failed": "The age key could not be changed; the stored key stays in use. Check the Home Assistant logs.",
+      "sops_key_already_stored": "An age key was stored meanwhile, so the generated key was discarded and nothing was changed. Review the settings and save again.",
+      "sops_rotation_with_other_changes": "Change the age key on its own. Save changes to the secret files or the sops path before or after changing the key."
     },
     "abort": {
       "restore_preview_missing": "The restore preview expired. Start the restore flow again.",

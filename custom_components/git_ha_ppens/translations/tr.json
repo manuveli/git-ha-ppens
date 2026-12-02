@@ -218,7 +218,9 @@
       "sops_binary_path_invalid": "Bu yolda yürütülebilir bir dosya yok.",
       "sops_key_change_requires_enabled": "age anahtarını değiştirmek için önce şifrelemeyi kayıtlı anahtarla yeniden açın (anahtar alanını boş bırakın), ardından yeni anahtarı girin.",
       "sops_not_loaded": "Entegrasyon yüklü değil. age anahtarını değiştirmeden önce yeniden yükleyin.",
-      "sops_rotation_failed": "age anahtarı değiştirilemedi; kayıtlı anahtar kullanılmaya devam ediyor. Günlükleri kontrol edin."
+      "sops_rotation_failed": "age anahtarı değiştirilemedi; kayıtlı anahtar kullanılmaya devam ediyor. Günlükleri kontrol edin.",
+      "sops_key_already_stored": "Bu arada bir age anahtarı kaydedildi; bu nedenle oluşturulan anahtar atıldı ve hiçbir şey değiştirilmedi. Ayarları gözden geçirip yeniden kaydedin.",
+      "sops_rotation_with_other_changes": "age anahtarını tek başına değiştirin. Gizli bilgi dosyalarındaki veya sops yolundaki değişiklikleri anahtar değişikliğinden önce ya da sonra kaydedin."
     },
     "abort": {
       "restore_preview_missing": "Önizlemenin süresi doldu. Geri yüklemeyi yeniden başlatın.",

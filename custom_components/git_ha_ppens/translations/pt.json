@@ -218,7 +218,9 @@
       "sops_binary_path_invalid": "Não existe nenhum ficheiro executável neste caminho.",
       "sops_key_change_requires_enabled": "Para mudar a chave age, volta primeiro a ativar a encriptação com a chave guardada (deixa o campo da chave vazio) e depois introduz a nova chave.",
       "sops_not_loaded": "A integração não está carregada. Recarrega-a antes de mudar a chave age.",
-      "sops_rotation_failed": "Não foi possível mudar a chave age; a chave guardada continua em uso. Verifica os registos."
+      "sops_rotation_failed": "Não foi possível mudar a chave age; a chave guardada continua em uso. Verifica os registos.",
+      "sops_key_already_stored": "Entretanto foi guardada uma chave age, por isso a chave gerada foi descartada e nada foi alterado. Revê as definições e guarda novamente.",
+      "sops_rotation_with_other_changes": "Muda a chave age isoladamente. Guarda as alterações aos ficheiros de segredos ou ao caminho do sops antes ou depois de mudar a chave."
     },
     "abort": {
       "restore_preview_missing": "A pré-visualização expirou. Inicia novamente a restauração.",

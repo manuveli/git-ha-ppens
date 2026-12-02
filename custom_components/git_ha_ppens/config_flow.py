@@ -565,7 +565,12 @@ class GitHaPpensOptionsFlow(OptionsFlow):
         )
 
     def _async_show_sops_key_generated(self) -> ConfigFlowResult:
-        """Show the generated key pair, the only time the key is shown."""
+        """Show the generated key pair.
+
+        The key appears on this step only, while it is open: reloading the
+        page fetches the step, and so the key, again. Once the step is
+        submitted, the flow no longer holds the key.
+        """
         data = self._generated_sops_data or {}
         return self.async_show_form(
             step_id="sops_key_generated",
@@ -585,6 +590,9 @@ class GitHaPpensOptionsFlow(OptionsFlow):
         if user_input is None:
             return self._async_show_sops_key_generated()
         values, self._generated_sops_data = self._generated_sops_data, None
+        # Another flow may have stored a key while this one showed its key.
+        if str(self._config_entry.data.get(CONF_SOPS_AGE_KEY, "")).strip():
+            return self._async_show_sops_form({"base": "sops_key_already_stored"})
         return self._async_save_sops(values)
 
     def _sops_changes(self, values: dict[str, Any]) -> dict[str, Any]:
@@ -630,14 +638,24 @@ class GitHaPpensOptionsFlow(OptionsFlow):
     async def _async_rotate_sops_key(
         self, values: dict[str, Any], user_input: dict[str, Any]
     ) -> ConfigFlowResult:
-        """Re-encrypt the sidecars for a new key, commit them, store the key.
+        """Re-encrypt the sidecars for a new key, store the key, commit them.
 
-        Runs under the Git lock, so no commit or pull runs in between. A
-        failed rotation is undone by the manager and stores nothing. After a
-        rotation the new key must be stored: a failed commit leaves the
-        rotated files to the next commit, and a failed store rotates them
-        back to the stored key.
+        Runs under the Git lock, so no commit or pull runs in between; the
+        reload the stored key triggers waits for the lock as well. A failed
+        rotation is undone by the manager and stores nothing. The key is
+        stored right after the rotation, with nothing awaited in between, so
+        a cancelled request cannot leave the files on a key that was not
+        stored. A failed store rotates them back to the stored key; a failed
+        or cancelled commit leaves the rotated files to the next commit.
         """
+        # The rotation uses the patterns and binary of the running manager.
+        if self._sops_changes(values).keys() & {
+            CONF_SOPS_SECRETS_FILES,
+            CONF_SOPS_BINARY_PATH,
+        }:
+            return self._async_show_sops_form(
+                {"base": "sops_rotation_with_other_changes"}, user_input
+            )
         coordinator = self._sops_coordinator()
         if coordinator is None:
             return self._async_show_sops_form({"base": "sops_not_loaded"}, user_input)
@@ -657,24 +675,9 @@ class GitHaPpensOptionsFlow(OptionsFlow):
                 )
 
             try:
-                await git_manager.commit_protected_secrets(
-                    "Auto: re-encrypt secrets for a new age key"
-                )
-            except GitError as err:
-                if not create_tracked_secrets_issue_from_error(
-                    self.hass, self._config_entry.entry_id, err
-                ):
-                    _LOGGER.warning(
-                        "The age key was changed, but the re-encrypted secrets "
-                        "could not be committed. The next commit includes "
-                        "them: %s",
-                        err,
-                    )
-
-            changes = self._sops_changes(values)
-            try:
                 self.hass.config_entries.async_update_entry(
-                    self._config_entry, data={**self._config_entry.data, **changes}
+                    self._config_entry,
+                    data={**self._config_entry.data, **self._sops_changes(values)},
                 )
             except Exception as err:  # noqa: BLE001 - any failure must undo the rotation
                 # The error may quote the entry data, so only its type is logged.
@@ -696,6 +699,21 @@ class GitHaPpensOptionsFlow(OptionsFlow):
                 return self._async_show_sops_form(
                     {"base": "sops_rotation_failed"}, user_input
                 )
+
+            try:
+                await git_manager.commit_protected_secrets(
+                    "Auto: re-encrypt secrets for a new age key"
+                )
+            except GitError as err:
+                if not create_tracked_secrets_issue_from_error(
+                    self.hass, self._config_entry.entry_id, err
+                ):
+                    _LOGGER.warning(
+                        "The age key was changed, but the re-encrypted secrets "
+                        "could not be committed. The next commit includes "
+                        "them: %s",
+                        err,
+                    )
         return self._async_finish_sops()
 
     async def async_step_restore(

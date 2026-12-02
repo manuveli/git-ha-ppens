@@ -714,6 +714,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def _async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Handle options update - reload the integration."""
+    runtime = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    coordinator = runtime.get("coordinator") if isinstance(runtime, dict) else None
+    if coordinator is not None and coordinator.git_manager.sops_enabled:
+        # A SOPS key change stores the key before it commits the re-encrypted
+        # files under the lock; reloading then would run Git concurrently.
+        async with coordinator.git_lock:
+            pass
     await hass.config_entries.async_reload(entry.entry_id)
 
 

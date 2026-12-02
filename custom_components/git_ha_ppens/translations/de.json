@@ -238,7 +238,9 @@
       "sops_binary_path_invalid": "Unter diesem Pfad gibt es keine ausführbare Datei.",
       "sops_key_change_requires_enabled": "Um den age-Schlüssel zu ändern, schalte die Verschlüsselung zuerst mit dem gespeicherten Schlüssel wieder ein (Schlüsselfeld leer lassen) und gib dann den neuen Schlüssel ein.",
       "sops_not_loaded": "Die Integration ist nicht geladen. Lade sie neu, bevor du den age-Schlüssel änderst.",
-      "sops_rotation_failed": "Der age-Schlüssel konnte nicht geändert werden; der gespeicherte Schlüssel bleibt in Gebrauch. Prüfe die Home-Assistant-Protokolle."
+      "sops_rotation_failed": "Der age-Schlüssel konnte nicht geändert werden; der gespeicherte Schlüssel bleibt in Gebrauch. Prüfe die Home-Assistant-Protokolle.",
+      "sops_key_already_stored": "Inzwischen wurde ein age-Schlüssel gespeichert. Der erzeugte Schlüssel wurde deshalb verworfen, und es wurde nichts geändert. Prüfe die Einstellungen und speichere erneut.",
+      "sops_rotation_with_other_changes": "Ändere den age-Schlüssel für sich allein. Speichere Änderungen an den Secret-Dateien oder am sops-Pfad vor oder nach dem Schlüsselwechsel."
     },
     "abort": {
       "restore_preview_missing": "Die Vorschau ist abgelaufen. Starte die Wiederherstellung erneut.",

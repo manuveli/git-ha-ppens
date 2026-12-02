@@ -218,7 +218,9 @@
       "sops_binary_path_invalid": "In questo percorso non esiste alcun file eseguibile.",
       "sops_key_change_requires_enabled": "Per cambiare la chiave age, riattiva prima la crittografia con la chiave salvata (lascia vuoto il campo della chiave), poi inserisci la nuova chiave.",
       "sops_not_loaded": "L’integrazione non è caricata. Ricaricala prima di cambiare la chiave age.",
-      "sops_rotation_failed": "Non è stato possibile cambiare la chiave age; resta in uso la chiave salvata. Controlla i log."
+      "sops_rotation_failed": "Non è stato possibile cambiare la chiave age; resta in uso la chiave salvata. Controlla i log.",
+      "sops_key_already_stored": "Nel frattempo è stata salvata una chiave age, quindi la chiave generata è stata scartata e non è stato modificato nulla. Controlla le impostazioni e salva di nuovo.",
+      "sops_rotation_with_other_changes": "Cambia la chiave age da sola. Salva le modifiche ai file dei segreti o al percorso di sops prima o dopo il cambio della chiave."
     },
     "abort": {
       "restore_preview_missing": "L’anteprima è scaduta. Riavvia il ripristino.",

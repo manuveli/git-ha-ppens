@@ -221,7 +221,9 @@
       "sops_binary_path_invalid": "No existe ningún archivo ejecutable en esta ruta.",
       "sops_key_change_requires_enabled": "Para cambiar la clave age, primero vuelve a activar el cifrado con la clave guardada (deja vacío el campo de la clave) y después introduce la nueva clave.",
       "sops_not_loaded": "La integración no está cargada. Recárgala antes de cambiar la clave age.",
-      "sops_rotation_failed": "No se pudo cambiar la clave age; se sigue usando la clave guardada. Revisa los registros."
+      "sops_rotation_failed": "No se pudo cambiar la clave age; se sigue usando la clave guardada. Revisa los registros.",
+      "sops_key_already_stored": "Mientras tanto se guardó una clave age, así que la clave generada se descartó y no se cambió nada. Revisa la configuración y vuelve a guardar.",
+      "sops_rotation_with_other_changes": "Cambia la clave age por separado. Guarda los cambios en los archivos de secretos o en la ruta de sops antes o después de cambiar la clave."
     },
     "abort": {
       "restore_preview_missing": "La vista previa caducó. Inicia de nuevo el proceso.",

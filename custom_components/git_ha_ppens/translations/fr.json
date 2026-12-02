@@ -221,7 +221,9 @@
       "sops_binary_path_invalid": "Aucun fichier exécutable n’existe à ce chemin.",
       "sops_key_change_requires_enabled": "Pour changer la clé age, réactivez d’abord le chiffrement avec la clé enregistrée (laissez le champ de la clé vide), puis saisissez la nouvelle clé.",
       "sops_not_loaded": "L’intégration n’est pas chargée. Rechargez-la avant de changer la clé age.",
-      "sops_rotation_failed": "La clé age n’a pas pu être changée ; la clé enregistrée reste utilisée. Consultez les journaux."
+      "sops_rotation_failed": "La clé age n’a pas pu être changée ; la clé enregistrée reste utilisée. Consultez les journaux.",
+      "sops_key_already_stored": "Une clé age a été enregistrée entre-temps ; la clé générée a donc été abandonnée et rien n’a été modifié. Vérifiez les paramètres et enregistrez à nouveau.",
+      "sops_rotation_with_other_changes": "Changez la clé age séparément. Enregistrez les modifications des fichiers de secrets ou du chemin de sops avant ou après le changement de clé."
     },
     "abort": {
       "restore_preview_missing": "L’aperçu a expiré. Recommencez la restauration.",
