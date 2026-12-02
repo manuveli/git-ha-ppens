@@ -2029,8 +2029,6 @@ class GitManager:
                 _LOGGER.info("Created backup commit before pull")
             plain_secrets_backup = await self._backup_plain_secrets()
         else:
-            # Snapshot before encrypting: a rollback resets the uncommitted
-            # sidecar, so the hash cache must return to "not yet encrypted".
             plain_secrets_backup = await self._backup_plain_secrets()
             if self._sops_manager is not None:
                 # Without a backup commit the edit lives in the sidecar: Git

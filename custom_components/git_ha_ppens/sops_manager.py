@@ -292,11 +292,9 @@ class SopsManager:
             if f.strip() and not f.strip().startswith("#")
         ]
 
-        # Hash cache to track plain secret file modifications and prevent unnecessary re-encryption
-        self._plain_hashes: dict[str, str] = {}
-        self._load_cached_hashes()
-        # Hash cache entries as they were at the last backup, for rollback
-        self._backup_hashes: dict[str, str | None] = {}
+        # Per plain secret: the SHA-256 of the plaintext and of its sidecar
+        # when one was last written from or decrypted to the other.
+        self._hashes: dict[str, dict[str, str | None]] = self._load_hashes()
         # Keeps encryption from running with the old recipient during a rotation
         self._encryption_lock = asyncio.Lock()
 
@@ -486,8 +484,8 @@ class SopsManager:
         The recipient of the current key is replaced in every creation rule of
         .sops.yaml and in every sidecar of the configured secrets. Each sidecar
         is rotated by SOPS from its own content: plaintext files are neither
-        read nor written. Modification times and the hash cache are kept, so
-        pending plaintext edits stay pending. The instance switches to the new
+        read nor written, so pending plaintext edits stay pending. The
+        instance switches to the new
         key only after every sidecar was verified. On failure .sops.yaml and
         the sidecars are restored.
 
@@ -567,8 +565,8 @@ class SopsManager:
     ) -> None:
         """Let SOPS swap the recipients and data key of one sidecar.
 
-        The sidecar is replaced atomically and keeps its format, permissions
-        and modification time.
+        The sidecar is replaced atomically and keeps its format and
+        permissions.
 
         Raises:
             SopsError: If SOPS fails.
@@ -597,7 +595,6 @@ class SopsManager:
         try:
             await self._run_sops_cmd(bin_path, *args)
             temp_file.chmod(stat.S_IMODE(info.st_mode))
-            os.utime(temp_file, ns=(info.st_atime_ns, info.st_mtime_ns))
             temp_file.replace(enc_file)
         finally:
             with contextlib.suppress(OSError):
@@ -697,9 +694,6 @@ class SopsManager:
     ) -> None:
         """Put .sops.yaml and the sidecars back as they were before a rotation.
 
-        Restored files keep their modification time, which encrypt_file() may
-        compare with the plaintext's.
-
         Raises:
             SopsError: After all files were tried, naming every file that
                 could not be restored.
@@ -711,7 +705,6 @@ class SopsManager:
                 if path.is_file() and path.read_bytes() == content:
                     continue
                 self._write_with_mode(path, content, info.st_mode)
-                os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
             except (OSError, SopsError) as err:
                 failures.append(f"'{rel}' ({err})")
 
@@ -723,41 +716,57 @@ class SopsManager:
             _LOGGER.error(message)
             raise SopsError(message) from cause
 
-    def _get_hash_cache_path(self) -> Path:
-        """Return the path to the persistent hash cache file."""
-        return self._storage_dir / "git_ha_ppens_sops_hashes.json"
+    def _hash_cache_path(self) -> Path:
+        """Return this repository's hash cache file.
 
-    def _load_cached_hashes(self) -> None:
-        """Load cached plain secret file hashes from storage."""
-        cache_path = self._get_hash_cache_path()
-        if cache_path.is_file():
-            try:
-                data = json.loads(cache_path.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    self._plain_hashes = {str(k): str(v) for k, v in data.items()}
-            except Exception as err:
-                _LOGGER.debug("Could not load SOPS hash cache: %s", err)
+        Entries are keyed by repository-relative path, so every repository
+        needs its own file even when several share one storage directory.
+        """
+        repo_id = hashlib.sha256(
+            str(self._repo_path.resolve()).encode("utf-8")
+        ).hexdigest()[:16]
+        return self._storage_dir / f"git_ha_ppens_sops_hashes_{repo_id}.json"
 
-    def _save_cached_hashes_sync(self) -> None:
-        """Persist cached plain secret file hashes to storage synchronously."""
-        cache_path = self._get_hash_cache_path()
+    def _load_hashes(self) -> dict[str, dict[str, str | None]]:
+        """Read the hash cache; a missing or invalid file yields an empty one."""
         try:
+            data = json.loads(self._hash_cache_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError) as err:
+            _LOGGER.debug("No usable SOPS hash cache: %s", err)
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {
+            rel: {"plain": entry["plain"], "sidecar": entry.get("sidecar")}
+            for rel, entry in data.items()
+            if isinstance(entry, dict)
+            and isinstance(entry.get("plain"), str)
+            and isinstance(entry.get("sidecar"), (str, type(None)))
+        }
+
+    async def _record_hashes(
+        self, plain_relative_path: str, plain: bytes, sidecar: bytes | None
+    ) -> None:
+        """Remember that a plaintext and its sidecar hold the same secret.
+
+        The cache only saves work: losing it never loses an edit, so a write
+        failure is logged and otherwise ignored.
+        """
+        self._hashes[plain_relative_path] = {
+            "plain": hashlib.sha256(plain).hexdigest(),
+            "sidecar": hashlib.sha256(sidecar).hexdigest() if sidecar is not None else None,
+        }
+        content = json.dumps(self._hashes)
+
+        def _write() -> None:
+            cache_path = self._hash_cache_path()
             cache_path.parent.mkdir(parents=True, exist_ok=True)
-            cache_path.write_text(json.dumps(self._plain_hashes), encoding="utf-8")
-        except Exception as err:
-            _LOGGER.debug("Could not save SOPS hash cache: %s", err)
+            cache_path.write_text(content, encoding="utf-8")
 
-    def _save_cached_hashes(self) -> None:
-        """Persist cached plain secret file hashes to storage without blocking event loop."""
         try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            loop = None
-
-        if loop and loop.is_running():
-            loop.run_in_executor(None, self._save_cached_hashes_sync)
-        else:
-            self._save_cached_hashes_sync()
+            await asyncio.to_thread(_write)
+        except OSError as err:
+            _LOGGER.warning("Could not save the SOPS hash cache: %s", err)
 
     async def ensure_sops_gitignore(self) -> bool:
         """Ensure that encrypted secret files are never ignored by .gitignore."""
@@ -925,31 +934,22 @@ class SopsManager:
         target_rel = self.get_encrypted_relative_path(plain_relative_path)
         enc_file = self._repo_path / target_rel
 
-        # Read plain content and compute sha256 to avoid unnecessary re-encryption
         try:
             content_bytes = await asyncio.to_thread(plain_file.read_bytes)
+            sidecar_bytes = (
+                await asyncio.to_thread(enc_file.read_bytes)
+                if enc_file.is_file()
+                else None
+            )
         except OSError as err:
             _LOGGER.warning("Could not read secret file '%s': %s", plain_relative_path, err)
             return False
 
-        current_hash = hashlib.sha256(content_bytes).hexdigest()
-
-        # If encrypted file already exists, check if plain content has actually changed
-        if enc_file.is_file():
-            cached_hash = self._plain_hashes.get(plain_relative_path)
-            if cached_hash == current_hash:
-                return False
-
-            if not cached_hash:
-                try:
-                    plain_mtime = plain_file.stat().st_mtime
-                    enc_mtime = enc_file.stat().st_mtime
-                    if enc_mtime >= plain_mtime:
-                        self._plain_hashes[plain_relative_path] = current_hash
-                        self._save_cached_hashes()
-                        return False
-                except OSError:
-                    pass
+        if sidecar_bytes is not None and await self._sidecar_holds(
+            plain_relative_path, content_bytes, target_rel, sidecar_bytes
+        ):
+            await self._record_hashes(plain_relative_path, content_bytes, sidecar_bytes)
+            return False
 
         temp_enc = self._temp_path(enc_file.name)
 
@@ -994,12 +994,8 @@ class SopsManager:
             if not temp_enc.is_file():
                 raise SopsEncryptionError(f"SOPS did not produce output at {temp_enc}")
 
-            # Atomically replace destination
+            new_sidecar = temp_enc.read_bytes()
             temp_enc.replace(enc_file)
-            self._plain_hashes[plain_relative_path] = current_hash
-            self._save_cached_hashes()
-            _LOGGER.info("Encrypted %s -> %s", plain_relative_path, target_rel)
-            return True
         except Exception as err:
             if temp_enc.exists():
                 try:
@@ -1009,6 +1005,51 @@ class SopsManager:
             raise SopsEncryptionError(
                 f"Failed to encrypt '{plain_relative_path}': {self._redact_output(str(err))}"
             ) from err
+
+        await self._record_hashes(plain_relative_path, content_bytes, new_sidecar)
+        _LOGGER.info("Encrypted %s -> %s", plain_relative_path, target_rel)
+        return True
+
+    def _cached_match(
+        self, plain_relative_path: str, content: bytes, sidecar: bytes
+    ) -> bool | None:
+        """Return whether the cache shows ``sidecar`` holds ``content``.
+
+        None means the cache does not know this sidecar.
+        """
+        entry = self._hashes.get(plain_relative_path)
+        if entry is None or entry["sidecar"] != hashlib.sha256(sidecar).hexdigest():
+            return None
+        return entry["plain"] == hashlib.sha256(content).hexdigest()
+
+    async def _sidecar_holds(
+        self,
+        plain_relative_path: str,
+        content: bytes,
+        enc_relative_path: str,
+        sidecar: bytes,
+    ) -> bool:
+        """Return whether a sidecar holds exactly ``content``.
+
+        The hash cache answers when it knows this very sidecar. Otherwise,
+        for example after the sidecar was reverted by Git, the sidecar is
+        decrypted and compared; any failure to decrypt counts as a difference.
+        """
+        known = self._cached_match(plain_relative_path, content, sidecar)
+        if known is not None:
+            return known
+        if not self._age_key:
+            return False
+        try:
+            return (
+                await self._decrypt_content(enc_relative_path, plain_relative_path)
+                == content
+            )
+        except SopsError as err:
+            _LOGGER.debug(
+                "Could not compare '%s' with its sidecar: %s", plain_relative_path, err
+            )
+            return False
 
     async def decrypt_file(
         self,
@@ -1041,25 +1082,62 @@ class SopsManager:
                     f"Refusing to decrypt: '{rel_path}' is reached through a symlink."
                 )
 
+        try:
+            sidecar_bytes = await asyncio.to_thread(enc_file.read_bytes)
+            current = (
+                await asyncio.to_thread(plain_file.read_bytes)
+                if plain_file.is_file()
+                else None
+            )
+        except OSError as err:
+            raise SopsDecryptionError(
+                f"Could not read '{enc_relative_path}' or '{target_rel}': {err}"
+            ) from err
+        # Leave a plaintext alone, formatting included, that this very sidecar
+        # was encrypted from or decrypted to.
+        if current is not None and self._cached_match(
+            target_rel, current, sidecar_bytes
+        ):
+            return True
+
+        output_bytes = await self._decrypt_content(enc_relative_path, target_rel)
+        try:
+            if current != output_bytes:
+                plain_file.parent.mkdir(parents=True, exist_ok=True)
+                await asyncio.to_thread(
+                    self._replace_with_private_file, plain_file, output_bytes
+                )
+                _LOGGER.info("Decrypted %s -> %s", enc_relative_path, target_rel)
+        except (OSError, SopsError) as err:
+            raise SopsDecryptionError(
+                f"Failed to write decrypted file '{target_rel}': {err}"
+            ) from err
+        await self._record_hashes(target_rel, output_bytes, sidecar_bytes)
+        return True
+
+    async def _decrypt_content(
+        self, enc_relative_path: str, plain_relative_path: str
+    ) -> bytes:
+        """Return the validated plaintext a sidecar holds, writing nothing.
+
+        Raises:
+            SopsDecryptionError: If decryption or validation fails.
+        """
         # The envelope (the .enc.* file itself) is always YAML/JSON; the
         # content it wraps may not be. Passing --output-type explicitly makes
-        # SOPS unwrap non-YAML/JSON secrets back to their original raw bytes
-        # instead of printing the wrapped envelope structure as text (which
-        # would then get written into the plain file verbatim).
+        # SOPS unwrap non-YAML/JSON secrets back to their original raw bytes.
         envelope_type = self._sops_envelope_type(enc_relative_path)
-        content_type = self._sops_content_type(target_rel)
+        content_type = self._sops_content_type(plain_relative_path)
         is_binary_content = content_type == "binary"
-
-        bin_path = await self.get_binary_path()
-        plain_file.parent.mkdir(parents=True, exist_ok=True)
 
         decrypt_args = (
             "--decrypt",
             "--input-type", envelope_type,
             "--output-type", content_type,
-            str(enc_file),
+            str(self._repo_path / enc_relative_path),
         )
         try:
+            bin_path = await self.get_binary_path()
             if is_binary_content:
                 output_bytes = await self._run_sops_cmd_bytes(bin_path, *decrypt_args)
             else:
@@ -1070,63 +1148,47 @@ class SopsManager:
                 f"Failed to decrypt '{enc_relative_path}': {self._redact_output(str(err))}"
             ) from err
 
-        if not is_binary_content:
-            def _validate_content() -> None:
-                if content_type == "json":
-                    parsed = json.loads(output_bytes.decode("utf-8"))
-                else:
-                    parsed = yaml.safe_load(output_bytes.decode("utf-8"))
-                if not isinstance(parsed, dict) and parsed is not None:
-                    raise SopsDecryptionError(
-                        f"Decrypted '{enc_relative_path}' is not a valid dictionary mapping."
-                    )
+        if is_binary_content:
+            return output_bytes
 
-            try:
-                await asyncio.to_thread(_validate_content)
-            except json.JSONDecodeError as err:
-                # json's error text (e.g. "Expecting value: line 3 column 1
-                # (char 12)") never embeds the source content, so it is safe
-                # to include as-is.
+        def _validate_content() -> None:
+            if content_type == "json":
+                parsed = json.loads(output_bytes.decode("utf-8"))
+            else:
+                parsed = yaml.safe_load(output_bytes.decode("utf-8"))
+            if not isinstance(parsed, dict) and parsed is not None:
                 raise SopsDecryptionError(
-                    f"Decrypted '{enc_relative_path}' contains invalid JSON syntax: {err}"
-                ) from err
-            except yaml.YAMLError as err:
-                # PyYAML's str(err) embeds a snippet of the offending line,
-                # which is decrypted secret content. Report only the location.
-                mark = getattr(err, "problem_mark", None)
-                location = (
-                    f"line {mark.line + 1}, column {mark.column + 1}"
-                    if mark is not None
-                    else "unknown location"
+                    f"Decrypted '{enc_relative_path}' is not a valid dictionary mapping."
                 )
-                problem = getattr(err, "problem", None) or "invalid YAML syntax"
-                raise SopsDecryptionError(
-                    f"Decrypted '{enc_relative_path}' contains invalid YAML syntax "
-                    f"at {location}: {problem}"
-                ) from err
-            except UnicodeDecodeError as err:
-                raise SopsDecryptionError(
-                    f"Decrypted '{enc_relative_path}' is not valid UTF-8 text"
-                ) from err
 
         try:
-            await asyncio.to_thread(
-                self._replace_with_private_file, plain_file, output_bytes
-            )
-            # Update hash cache and sync mtime with encrypted file
-            self._plain_hashes[target_rel] = hashlib.sha256(output_bytes).hexdigest()
-            self._save_cached_hashes()
-            try:
-                enc_mtime = enc_file.stat().st_mtime
-                os.utime(plain_file, (enc_mtime, enc_mtime))
-            except OSError:
-                pass
-            _LOGGER.info("Decrypted %s -> %s", enc_relative_path, target_rel)
-            return True
-        except Exception as err:
+            await asyncio.to_thread(_validate_content)
+        except json.JSONDecodeError as err:
+            # json's error text (e.g. "Expecting value: line 3 column 1
+            # (char 12)") never embeds the source content, so it is safe
+            # to include as-is.
             raise SopsDecryptionError(
-                f"Failed to write decrypted file '{target_rel}': {err}"
+                f"Decrypted '{enc_relative_path}' contains invalid JSON syntax: {err}"
             ) from err
+        except yaml.YAMLError as err:
+            # PyYAML's str(err) embeds a snippet of the offending line,
+            # which is decrypted secret content. Report only the location.
+            mark = getattr(err, "problem_mark", None)
+            location = (
+                f"line {mark.line + 1}, column {mark.column + 1}"
+                if mark is not None
+                else "unknown location"
+            )
+            problem = getattr(err, "problem", None) or "invalid YAML syntax"
+            raise SopsDecryptionError(
+                f"Decrypted '{enc_relative_path}' contains invalid YAML syntax "
+                f"at {location}: {problem}"
+            ) from err
+        except UnicodeDecodeError as err:
+            raise SopsDecryptionError(
+                f"Decrypted '{enc_relative_path}' is not valid UTF-8 text"
+            ) from err
+        return output_bytes
 
     @staticmethod
     def _safe_glob(root: Path, pat: str) -> list[Path]:
@@ -1409,8 +1471,7 @@ class SopsManager:
         Covers existing plain secrets and the plain targets of all encrypted
         sidecars. Returns a dictionary mapping relative plain paths to their
         bytes, or None if the file did not exist. Paths reached through a
-        symlink are left out: decryption never writes to them. The hash cache
-        entry of each path is remembered for restore_plain_secrets_backup().
+        symlink are left out: decryption never writes to them.
 
         Raises:
             SopsError: If an existing file cannot be read. Rollback would
@@ -1435,7 +1496,6 @@ class SopsManager:
                 raise SopsError(
                     f"Could not back up secret file '{plain_rel}': {err}"
                 ) from err
-        self._backup_hashes = {rel: self._plain_hashes.get(rel) for rel in backup}
         return backup
 
     def restore_plain_secrets_backup(
@@ -1443,11 +1503,11 @@ class SopsManager:
     ) -> None:
         """Restore plain secret files from a previous backup snapshot.
 
-        Restored files are written with mode 0600. The hash cache entry of
-        each restored file is put back to its value at backup time, so an edit
-        that was not yet encrypted then is still seen as a change. Nothing is
-        written or deleted through a symlink. A failure never stops the
-        remaining files from being restored.
+        Restored files are written with mode 0600. The hash cache needs no
+        reset: its entries name the sidecar content they belong to, so a
+        restored edit still differs from the reset sidecar. Nothing is written
+        or deleted through a symlink. A failure never stops the remaining files
+        from being restored.
 
         Raises:
             SopsError: After all files were tried, naming every file that
@@ -1469,14 +1529,6 @@ class SopsManager:
                     self._replace_with_private_file(plain_file, content)
             except (OSError, SopsError) as err:
                 failures.append(f"'{plain_rel}' ({err})")
-                continue
 
-            previous_hash = self._backup_hashes.get(plain_rel)
-            if previous_hash is None:
-                self._plain_hashes.pop(plain_rel, None)
-            else:
-                self._plain_hashes[plain_rel] = previous_hash
-
-        self._save_cached_hashes()
         if failures:
             raise SopsError(f"Could not restore secret files: {'; '.join(failures)}")
