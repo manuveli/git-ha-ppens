@@ -382,9 +382,18 @@ the program never download anything.
 The program is looked up in this order: the configured **Path to the sops
 program** (if set, nothing else is used), then `sops` on the `PATH`, then the
 downloaded copy. The downloaded copy is used only while it still matches the
-pinned checksum, is a regular file owned by the Home Assistant user and is
-writable by no one else; a copy from an older pinned version must be
-downloaded again.
+pinned checksum, is a regular file (not a link) owned by the Home Assistant
+user, writable by no one else and executable; it is checked again whenever the
+file changes. A copy that fails is ignored and the reason is logged once. A
+copy from an older pinned version must be downloaded again. If the finished
+download cannot be used, for example because `.storage` is mounted `noexec`,
+the dialog reports an error instead of success.
+
+> [!IMPORTANT]
+> The dialog waits for the whole download and shows no progress. Behind a
+> reverse proxy with a short timeout it can show an error although the
+> download completes. Before downloading again, try turning encryption on:
+> it is refused only while sops cannot be found.
 
 > [!NOTE]
 > The downloaded copy is about 50 MB and is part of Home Assistant backups,
