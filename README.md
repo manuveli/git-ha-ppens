@@ -321,15 +321,23 @@ Requirements: the `sops` program on the Home Assistant host, either on the
    encryption (SOPS)** and enable **Encrypt secrets with SOPS**.
 2. Paste an existing key (`AGE-SECRET-KEY-1…`), for example when you set up
    Home Assistant again, or leave **Age secret key** empty. An empty field
-   keeps the stored key; only if no key is stored yet, a new key pair is
-   generated.
+   keeps the stored key; only if no key is stored yet and the repository holds
+   no encrypted copies, a new key pair is generated. If it already holds
+   encrypted copies, the key must be the one that decrypts them.
 3. Optionally adjust **Secret files**: one path or glob pattern per line,
    relative to the repository and matched case-insensitively. The defaults are
    `secrets.yaml`, `**/secrets.yaml`, `*gcp*.json` and `*service_account*.json`.
 4. Optionally enter the **Path to the sops program** if `sops` is not on the
-   `PATH`.
+   `PATH`. Encryption is not turned on while `sops` cannot be found.
 5. A generated key is shown **once**. Back it up (see below), then submit to
    turn encryption on. The integration reloads with the new settings.
+
+If a secret file differs from its encrypted copy in the repository when you
+turn encryption on, a confirmation step names it: the next commit would replace
+the encrypted copy with the local file. Confirm only if the local files are
+current. Otherwise encryption stays off; move those files out of the repository
+and restore them as described in
+[Back up the age key](#-back-up-the-age-key).
 
 From then on, every commit git-ha-ppens creates first encrypts the changed
 secret files and stages their encrypted copies, never the plaintext. Plaintext
@@ -341,8 +349,17 @@ the merge a push falls back to decrypt the encrypted copies they change and
 write every secret file that is missing.
 
 Entering a different key later re-encrypts the encrypted copies for it and
-commits them. Turning encryption off keeps the stored key and changes no files;
-the SOPS services and sensors are removed until you turn it on again.
+commits them. If the stored key cannot decrypt the encrypted copies, for
+example because a wrong key was entered on a new instance, a key that decrypts
+all of them replaces the stored key without re-encrypting anything, whether
+encryption is on or off.
+
+Turning encryption off keeps the stored key and changes no files; the SOPS
+services and sensors are removed until you turn it on again. While it is off,
+edits to secret files are no longer backed up: the plaintext files stay
+excluded by `.gitignore`, and their encrypted copies keep their old content.
+Turning encryption on again asks before local files replace encrypted copies
+that differ from them (see above).
 
 #### 🔑 Back up the age key
 
@@ -356,17 +373,20 @@ git-ha-ppens keeps the key in its config entry, that is in
 key would be committed next to the secrets it protects.
 
 > [!WARNING]
-> On a new instance or a fresh clone, an existing secret file wins over the
-> encrypted copy from the repository. A fresh Home Assistant installation, for
-> example, already has a placeholder `secrets.yaml`: `decrypt_secrets` refuses
-> to overwrite it, and the next commit encrypts the placeholder over your
-> stored secrets.
+> On a new instance or a fresh clone, a fresh Home Assistant installation
+> already has a placeholder `secrets.yaml`. It differs from the encrypted copy
+> in the repository, so enabling SOPS asks whether it replaces that copy:
+> leave the box unchecked, or the next commit encrypts the placeholder over
+> your stored secrets. `decrypt_secrets` also refuses to overwrite it.
 
 To restore your secrets on a new instance or a fresh clone:
 
-1. Move every existing secret file (such as the placeholder `secrets.yaml`)
-   out of the repository **before** you enable SOPS.
-2. Enable SOPS and enter the backed-up key in the SOPS settings.
+1. Enable SOPS and enter the backed-up key in the SOPS settings. A key that
+   cannot decrypt the encrypted copies is refused, and without a key no new one
+   is generated while encrypted copies exist.
+2. If the confirmation step names secret files (such as the placeholder
+   `secrets.yaml`), leave the box unchecked, move those files out of the
+   repository and enable SOPS again.
 3. Call `git_ha_ppens.decrypt_secrets` to write the secret files from their
    encrypted copies. A pull, restore or push merge that applies changes also
    writes missing secret files.
@@ -394,11 +414,16 @@ git-ha-ppens with SOPS enabled, so back them up there first.
   the remote only re-encrypted the same value.
 - Changing the key does not rewrite history: earlier commits stay readable only
   with the old key, so keep the old key as long as you need that history.
+- When a stored key that cannot decrypt the encrypted copies is replaced, its
+  recipient stays in `.sops.yaml`, so later commits are also encrypted for
+  it. Remove it from `.sops.yaml` by hand if that key is lost or unwanted.
 - The key is stored in the config entry (see above).
 - When git-ha-ppens rewrites an existing `.sops.yaml` (to add your recipient or
   change the key), comments in it are lost.
-- On a new instance, secret files must be moved away before SOPS is enabled
-  and restored with `git_ha_ppens.decrypt_secrets` (see above).
+- On a new instance, secret files that differ from their encrypted copies
+  must be moved away and restored with `git_ha_ppens.decrypt_secrets` (see
+  above).
+- While SOPS is off, edits to secret files are not backed up.
 - Repositories where `.git` is a file instead of a directory (Git worktrees and
   submodules) are not supported.
 - Decrypting writes the file the way `sops` formats it, so blank lines and
@@ -514,12 +539,13 @@ a change after auto-commit has already created a commit.
 | `git_ha_ppens.diff` | Get the current diff of uncommitted changes | — *(returns response data)* |
 | `git_ha_ppens.gc` | Run a standard `git gc`: remove leftover Git data older than two weeks and optimize the repository without rewriting history | — |
 | `git_ha_ppens.encrypt_secrets` | *SOPS only.* Encrypt secret files to their encrypted copies; nothing is staged or committed | `files` *(optional)* — secret files relative to the repository; empty means all configured files |
-| `git_ha_ppens.decrypt_secrets` | *SOPS only.* Write secret files from their encrypted copies. Refuses, naming the file and writing nothing, if a secret file holds changes that are not encrypted yet | `files` *(optional)* — secret files relative to the repository; empty means all configured files |
+| `git_ha_ppens.decrypt_secrets` | *SOPS only.* Write secret files from their encrypted copies. Refuses, naming the file and writing nothing, if a secret file holds changes that are not encrypted yet; move such a file away to restore it from its encrypted copy | `files` *(optional)* — secret files relative to the repository; empty means all configured files |
 
 The two SOPS services exist only while an entry has
 [SOPS encryption](#-secrets-encryption-with-sops-optional-options-menu-only)
-enabled. They accept only files that match the configured secret files and lie
-inside the repository, and they wait for any running Git operation.
+enabled. They act on the first loaded entry with SOPS enabled. They accept
+only files that match the configured secret files and lie inside the
+repository, and they wait for any running Git operation.
 
 ### Example: Call sync from an automation
 
