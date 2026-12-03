@@ -265,11 +265,22 @@
       },
       "garbage_size": {
         "name": "Git çöp boyutu"
+      },
+      "sops_status": {
+        "name": "SOPS durumu",
+        "state": {
+          "ready": "Hazır",
+          "sops_not_found": "sops bulunamadı",
+          "key_missing": "age anahtarı eksik"
+        }
       }
     },
     "binary_sensor": {
       "dirty": {
         "name": "Commit'lenmemiş Değişiklikler"
+      },
+      "sops_ready": {
+        "name": "SOPS hazır"
       }
     },
     "button": {

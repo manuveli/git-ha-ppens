@@ -277,11 +277,22 @@
       },
       "garbage_size": {
         "name": "Git Garbage Size"
+      },
+      "sops_status": {
+        "name": "SOPS Status",
+        "state": {
+          "ready": "Ready",
+          "sops_not_found": "sops not found",
+          "key_missing": "Age key missing"
+        }
       }
     },
     "binary_sensor": {
       "dirty": {
         "name": "Uncommitted Changes"
+      },
+      "sops_ready": {
+        "name": "SOPS Ready"
       }
     },
     "button": {

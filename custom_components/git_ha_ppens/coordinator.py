@@ -32,6 +32,9 @@ from .const import (
     EVENT_SOPS_DECRYPTED,
     EVENT_SOPS_ENCRYPTED,
     EVENT_SOPS_ERROR,
+    SOPS_STATUS_KEY_MISSING,
+    SOPS_STATUS_READY,
+    SOPS_STATUS_SOPS_NOT_FOUND,
     STORAGE_KEY_PREFIX,
     STORAGE_LAST_FETCH_TIME,
     STORAGE_LAST_GC_TIME,
@@ -67,7 +70,12 @@ from .repository_layout import (
     async_ensure_repository_layout_safe,
     create_repository_layout_issue_from_error,
 )
-from .sops_manager import SopsConfigError, SopsError, SopsManager
+from .sops_manager import (
+    SopsBinaryNotFoundError,
+    SopsConfigError,
+    SopsError,
+    SopsManager,
+)
 from .tracked_secrets import (
     async_sync_tracked_secrets_issue,
     create_tracked_secrets_issue_from_error,
@@ -132,6 +140,8 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
         self._last_gc_time: datetime | None = None
         self._last_auto_gc_attempt: datetime | None = None
         self._maintenance_running = False
+        # Entities cannot await SopsManager.is_ready, so each poll caches it.
+        self._sops_status: str | None = None
 
         self._last_fetch_time: datetime | None = None
         self._last_pull_time: datetime | None = None
@@ -180,6 +190,26 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
     def auto_gc_enabled(self) -> bool:
         """Return whether scheduled garbage collection is enabled."""
         return self._auto_gc
+
+    @property
+    def sops_status(self) -> str | None:
+        """Return the SOPS readiness found by the last poll, if checked."""
+        return self._sops_status
+
+    async def _async_refresh_sops_status(self, sops_manager: SopsManager) -> None:
+        """Cache whether SOPS can run, without failing the status poll."""
+        try:
+            await sops_manager.get_binary_path()
+            ready = await sops_manager.is_ready()
+        except SopsBinaryNotFoundError:
+            self._sops_status = SOPS_STATUS_SOPS_NOT_FOUND
+        except Exception as err:  # noqa: BLE001 - the poll must go on
+            _LOGGER.warning("Could not check whether SOPS is ready: %s", err)
+            self._sops_status = None
+        else:
+            self._sops_status = (
+                SOPS_STATUS_READY if ready else SOPS_STATUS_KEY_MISSING
+            )
 
     def _apply_repository_metrics(self, metrics: RepositoryMetrics) -> None:
         """Store fresh metrics, update the repair, and notify entities."""
@@ -841,6 +871,7 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
             await async_sync_tracked_secrets_issue(
                 self.hass, self._entry_id, self.git_manager
             )
+            await self._async_refresh_sops_status(self.git_manager.sops_manager)
 
         auto_push_attempted = False
 

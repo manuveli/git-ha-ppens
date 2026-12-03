@@ -268,11 +268,22 @@
       },
       "garbage_size": {
         "name": "Tamaño de la basura de Git"
+      },
+      "sops_status": {
+        "name": "Estado de SOPS",
+        "state": {
+          "ready": "Listo",
+          "sops_not_found": "sops no encontrado",
+          "key_missing": "Falta la clave age"
+        }
       }
     },
     "binary_sensor": {
       "dirty": {
         "name": "Cambios No Committeados"
+      },
+      "sops_ready": {
+        "name": "SOPS listo"
       }
     },
     "button": {

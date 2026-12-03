@@ -265,11 +265,22 @@
       },
       "garbage_size": {
         "name": "Git गार्बेज आकार"
+      },
+      "sops_status": {
+        "name": "SOPS स्थिति",
+        "state": {
+          "ready": "तैयार",
+          "sops_not_found": "sops नहीं मिला",
+          "key_missing": "age कुंजी मौजूद नहीं है"
+        }
       }
     },
     "binary_sensor": {
       "dirty": {
         "name": "बिना Commit किए बदलाव"
+      },
+      "sops_ready": {
+        "name": "SOPS तैयार"
       }
     },
     "button": {

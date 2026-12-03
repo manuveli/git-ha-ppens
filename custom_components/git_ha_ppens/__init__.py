@@ -52,6 +52,7 @@ from .const import (
     CONF_REPO_PATH,
     CONF_SCAN_INTERVAL,
     CONF_SIGNING_KEY_PATH,
+    CONF_SOPS_ENABLED,
     CONF_SSH_KEY_PATH,
     CORE_BACKUP_GITIGNORE_ENTRIES,
     DEFAULT_AUTO_GC,
@@ -78,6 +79,7 @@ from .const import (
     SERVICE_PULL,
     SERVICE_PUSH,
     SERVICE_SYNC,
+    SOPS_ENTITY_ID_KEYS,
     stable_entity_id_targets,
 )
 from .coordinator import GitHaPpensCoordinator
@@ -191,12 +193,13 @@ def _build_entry_entity_id_targets(
 ) -> dict[str, dict[str, str]]:
     """Build stable entity ID targets for a config entry."""
     repo_path = entry.data[CONF_REPO_PATH]
+    sops_enabled = entry.data.get(CONF_SOPS_ENABLED, False)
     return {
         platform: stable_entity_id_targets(
             entry.entry_id,
             repo_path,
             platform,
-            keys,
+            keys + SOPS_ENTITY_ID_KEYS.get(platform, ()) if sops_enabled else keys,
             include_repo_slug=include_repo_slug,
             include_entry_id=include_entry_id,
         )

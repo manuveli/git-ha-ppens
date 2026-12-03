@@ -265,11 +265,22 @@
       },
       "garbage_size": {
         "name": "Dimensione dei residui Git"
+      },
+      "sops_status": {
+        "name": "Stato SOPS",
+        "state": {
+          "ready": "Pronto",
+          "sops_not_found": "sops non trovato",
+          "key_missing": "Chiave age mancante"
+        }
       }
     },
     "binary_sensor": {
       "dirty": {
         "name": "Modifiche Non Committate"
+      },
+      "sops_ready": {
+        "name": "SOPS pronto"
       }
     },
     "button": {

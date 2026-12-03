@@ -244,9 +244,16 @@ SENSOR_BRANCH: Final = "branch"
 SENSOR_REMOTE_STATUS: Final = "remote_status"
 SENSOR_REPO_SIZE: Final = "repo_size"
 SENSOR_GARBAGE_SIZE: Final = "garbage_size"
+SENSOR_SOPS_STATUS: Final = "sops_status"
 
 # Binary sensor keys
 BINARY_SENSOR_DIRTY: Final = "dirty"
+BINARY_SENSOR_SOPS_READY: Final = "sops_ready"
+
+# States of the SOPS status sensor
+SOPS_STATUS_READY: Final = "ready"
+SOPS_STATUS_SOPS_NOT_FOUND: Final = "sops_not_found"
+SOPS_STATUS_KEY_MISSING: Final = "key_missing"
 
 # Service names
 SERVICE_COMMIT: Final = "commit"
@@ -294,6 +301,11 @@ ENTITY_ID_KEYS: Final = {
     "sensor": tuple(SENSOR_ENTITY_IDS),
     "binary_sensor": tuple(BINARY_SENSOR_ENTITY_IDS),
     "button": tuple(BUTTON_ENTITY_IDS),
+}
+# Only entries with SOPS enabled have these entities.
+SOPS_ENTITY_ID_KEYS: Final = {
+    "sensor": (SENSOR_SOPS_STATUS,),
+    "binary_sensor": (BINARY_SENSOR_SOPS_READY,),
 }
 
 
