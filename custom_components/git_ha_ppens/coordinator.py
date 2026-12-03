@@ -663,6 +663,7 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
         return await self._async_run_sops_operation(
             "encrypt",
             EVENT_SOPS_ENCRYPTED,
+            files,
             lambda sops_manager: sops_manager.encrypt_secrets(files),
         )
 
@@ -673,6 +674,7 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
         return await self._async_run_sops_operation(
             "decrypt",
             EVENT_SOPS_DECRYPTED,
+            files,
             lambda sops_manager: sops_manager.decrypt_secrets(files),
         )
 
@@ -680,23 +682,33 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
         self,
         operation: str,
         success_event: str,
+        requested: Sequence[str] | None,
         run: Callable[[SopsManager], Awaitable[list[str]]],
     ) -> list[str]:
         """Run a SOPS operation under the Git lock and publish its result.
 
+        The error event names the affected files, or else the requested ones;
+        the error message only reaches the caller.
+
         Raises:
-            SopsError: If SOPS is not enabled or the operation fails.
+            SopsError: If SOPS is not enabled or the operation fails,
+                including file system errors it did not wrap itself.
         """
         try:
             sops_manager = self.git_manager.sops_manager
             if sops_manager is None:
                 raise SopsConfigError("SOPS is not enabled.")
             async with self.git_lock:
-                files = await run(sops_manager)
+                try:
+                    files = await run(sops_manager)
+                except (OSError, UnicodeDecodeError) as err:
+                    raise SopsError(f"Could not {operation} secrets: {err}") from err
         except SopsError as err:
             self.hass.bus.async_fire(
-                EVENT_SOPS_ERROR, {"operation": operation, "error": str(err)}
+                EVENT_SOPS_ERROR,
+                {"operation": operation, "files": err.files or list(requested or [])},
             )
+            await self.async_request_refresh()
             raise
 
         self.hass.bus.async_fire(success_event, {"files": files})

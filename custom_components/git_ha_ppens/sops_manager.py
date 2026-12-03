@@ -50,7 +50,16 @@ _QUOTED_EXCERPT = re.compile(r"`[^`]*`|'[^']*'|\"[^\"]*\"")
 
 
 class SopsError(Exception):
-    """Base exception for all SOPS operations."""
+    """Base exception for all SOPS operations.
+
+    ``files`` names the repository-relative secret files the error is
+    about, when they are known.
+    """
+
+    def __init__(self, *args: object, files: Sequence[str] = ()) -> None:
+        """Initialize the error with the secret files it is about."""
+        super().__init__(*args)
+        self.files = list(files)
 
 
 class SopsBinaryNotFoundError(SopsError):
@@ -1876,6 +1885,7 @@ class SopsManager:
                     processed.append(self.get_encrypted_relative_path(rel_path))
             except SopsError as err:
                 _LOGGER.error("Could not encrypt secret file '%s': %s", rel_path, err)
+                err.files = err.files or [rel_path]
                 raise
         return processed
 
@@ -1987,7 +1997,11 @@ class SopsManager:
                 # This very sidecar was encrypted from or decrypted to it.
                 if current is not None and self._cached_match(plain_rel, current, sidecar):
                     continue
-                outputs[plain_rel] = await self._decrypt_content(enc_rel, plain_rel)
+                try:
+                    outputs[plain_rel] = await self._decrypt_content(enc_rel, plain_rel)
+                except SopsError as err:
+                    err.files = err.files or [plain_rel]
+                    raise
 
             # An entry without a sidecar records a plaintext that was never
             # encrypted, such as one holding only comments.
@@ -2024,7 +2038,8 @@ class SopsManager:
         if unknown:
             raise SopsConfigError(
                 "These are not configured secret files inside the repository "
-                f"that can be processed: {', '.join(repr(rel) for rel in unknown)}"
+                f"that can be processed: {', '.join(repr(rel) for rel in unknown)}",
+                files=unknown,
             )
 
     def _write_unedited_secrets(
@@ -2051,14 +2066,15 @@ class SopsManager:
         for plain_rel, output in outputs.items():
             if self._is_reached_through_symlink(plain_rel):
                 raise SopsDecryptionError(
-                    f"Refusing to decrypt: '{plain_rel}' is reached through a symlink."
+                    f"Refusing to decrypt: '{plain_rel}' is reached through a symlink.",
+                    files=[plain_rel],
                 )
             plain_file = self._repo_path / plain_rel
             try:
                 current = _read_if_file(plain_file)
             except OSError as err:
                 raise SopsDecryptionError(
-                    f"Could not read '{plain_rel}': {err}"
+                    f"Could not read '{plain_rel}': {err}", files=[plain_rel]
                 ) from err
             if current == output:
                 in_sync.append(plain_rel)
@@ -2075,7 +2091,8 @@ class SopsManager:
             raise SopsDecryptionError(
                 "Not decrypting: these secret files hold changes that are not "
                 f"encrypted yet: {', '.join(repr(rel) for rel in edited)}. "
-                "Encrypt or discard the changes first."
+                "Encrypt or discard the changes first.",
+                files=edited,
             )
 
         for plain_rel in to_write:
@@ -2085,7 +2102,8 @@ class SopsManager:
                 self._replace_with_private_file(plain_file, outputs[plain_rel])
             except (OSError, SopsError) as err:
                 raise SopsDecryptionError(
-                    f"Failed to write decrypted file '{plain_rel}': {err}"
+                    f"Failed to write decrypted file '{plain_rel}': {err}",
+                    files=[plain_rel],
                 ) from err
             in_sync.append(plain_rel)
             _LOGGER.info("Decrypted %s", plain_rel)
