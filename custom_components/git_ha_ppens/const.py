@@ -39,6 +39,11 @@ CONF_RESTORE_CONFIRM: Final = "restore_confirm"
 CONF_RESTORE_PUSH: Final = "restore_push"
 CONF_COMMIT_SIGNING: Final = "commit_signing"
 CONF_SIGNING_KEY_PATH: Final = "signing_key_path"
+CONF_SOPS_ENABLED: Final = "sops_enabled"
+CONF_SOPS_AGE_KEY: Final = "sops_age_key"
+CONF_SOPS_AGE_RECIPIENT: Final = "sops_age_recipient"
+CONF_SOPS_BINARY_PATH: Final = "sops_binary_path"
+CONF_SOPS_SECRETS_FILES: Final = "sops_secrets_files"
 
 # Authentication methods
 AUTH_NONE: Final = "none"
@@ -93,6 +98,15 @@ RESTORE_HISTORY_LIMIT: Final = 20
 RESTORE_PREVIEW_COMMIT_LIMIT: Final = 20
 RESTORE_PREVIEW_FILE_LIMIT: Final = 50
 GITIGNORE_MIGRATION_VERSION: Final = 1
+# SopsManager matches these case-insensitively, so one entry per pattern also
+# covers e.g. "GCP_CREDS.json".
+DEFAULT_SOPS_SECRETS_FILES: Final = (
+    "secrets.yaml",
+    "**/secrets.yaml",
+    "*gcp*.json",
+    "*service_account*.json",
+)
+SOPS_ENC_EXTENSION: Final = ".enc.yaml"
 
 # Persistent runtime storage
 STORAGE_VERSION: Final = 1
@@ -112,6 +126,9 @@ EVENT_SECRET_DETECTED: Final = f"{DOMAIN}_secret_detected"
 EVENT_CHECK_FAILED: Final = f"{DOMAIN}_check_failed"
 EVENT_RESTORE: Final = f"{DOMAIN}_restore"
 EVENT_GC: Final = f"{DOMAIN}_gc"
+EVENT_SOPS_ENCRYPTED: Final = f"{DOMAIN}_sops_encrypted"
+EVENT_SOPS_DECRYPTED: Final = f"{DOMAIN}_sops_decrypted"
+EVENT_SOPS_ERROR: Final = f"{DOMAIN}_sops_error"
 
 # Repairs
 REPAIR_STALE_INDEX_LOCK: Final = "stale_index_lock"
@@ -121,6 +138,7 @@ REPAIR_REMOTE_AUTHENTICATION_TOKEN: Final = "remote_authentication_failed_token"
 REPAIR_PUSH_REJECTED: Final = "push_rejected"
 REPAIR_LARGE_GIT_GARBAGE: Final = "large_git_garbage"
 REPAIR_COMMIT_SIGNING_FAILED: Final = "commit_signing_failed"
+REPAIR_TRACKED_PLAINTEXT_SECRET: Final = "tracked_plaintext_secret"
 
 # Reasons why a remote rejected a push. Each reason has its own repair
 # translation: f"{REPAIR_PUSH_REJECTED}_{reason}".
@@ -159,6 +177,11 @@ def large_git_garbage_issue_id(entry_id: str) -> str:
 def commit_signing_failed_issue_id(entry_id: str) -> str:
     """Return the entry-specific issue ID for a failed commit signature."""
     return f"{REPAIR_COMMIT_SIGNING_FAILED}_{entry_id}"
+
+
+def tracked_plaintext_secret_issue_id(entry_id: str) -> str:
+    """Return the entry-specific issue ID for a tracked plaintext secret."""
+    return f"{REPAIR_TRACKED_PLAINTEXT_SECRET}_{entry_id}"
 
 
 def is_local_network_host(host: str) -> bool:
@@ -221,9 +244,16 @@ SENSOR_BRANCH: Final = "branch"
 SENSOR_REMOTE_STATUS: Final = "remote_status"
 SENSOR_REPO_SIZE: Final = "repo_size"
 SENSOR_GARBAGE_SIZE: Final = "garbage_size"
+SENSOR_SOPS_STATUS: Final = "sops_status"
 
 # Binary sensor keys
 BINARY_SENSOR_DIRTY: Final = "dirty"
+BINARY_SENSOR_SOPS_READY: Final = "sops_ready"
+
+# States of the SOPS status sensor
+SOPS_STATUS_READY: Final = "ready"
+SOPS_STATUS_SOPS_NOT_FOUND: Final = "sops_not_found"
+SOPS_STATUS_KEY_MISSING: Final = "key_missing"
 
 # Service names
 SERVICE_COMMIT: Final = "commit"
@@ -234,9 +264,12 @@ SERVICE_FETCH: Final = "fetch"
 SERVICE_DIFF: Final = "diff"
 SERVICE_DISCARD_CHANGES: Final = "discard_changes"
 SERVICE_GC: Final = "gc"
+SERVICE_ENCRYPT_SECRETS: Final = "encrypt_secrets"
+SERVICE_DECRYPT_SECRETS: Final = "decrypt_secrets"
 
 # Service parameters
 ATTR_MESSAGE: Final = "message"
+ATTR_FILES: Final = "files"
 
 # Base entity IDs. Entry-specific helpers below keep technical IDs independent
 # from areas, device names, and localized entity display names.
@@ -268,6 +301,11 @@ ENTITY_ID_KEYS: Final = {
     "sensor": tuple(SENSOR_ENTITY_IDS),
     "binary_sensor": tuple(BINARY_SENSOR_ENTITY_IDS),
     "button": tuple(BUTTON_ENTITY_IDS),
+}
+# Only entries with SOPS enabled have these entities.
+SOPS_ENTITY_ID_KEYS: Final = {
+    "sensor": (SENSOR_SOPS_STATUS,),
+    "binary_sensor": (BINARY_SENSOR_SOPS_READY,),
 }
 
 

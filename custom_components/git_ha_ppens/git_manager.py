@@ -28,6 +28,7 @@ from .const import (
     SSH_SIGNING_MIN_GIT_VERSION,
     is_local_http_remote_url,
 )
+from .sops_manager import SopsError, SopsManager, age_secret_to_recipient
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -264,6 +265,26 @@ class _IndexLockState:
     error: str | None = None
 
 
+@dataclass
+class _MergedSecrets:
+    """What a merge or restore may have done to the plaintext secrets.
+
+    A rollback puts back only what the operation itself changed, so a secret
+    saved while it ran is kept.
+    """
+
+    # Plaintext secrets before the operation; None marks an absent file.
+    backup: dict[str, bytes | None]
+    # Paths Git changed in the working tree; None means any path may have.
+    changed: set[str] | None = None
+    # Content of each plaintext secret right after decrypting it.
+    written: dict[str, bytes] = field(default_factory=dict)
+
+    def touched(self, path: str) -> bool:
+        """Return whether Git may have changed ``path``."""
+        return self.changed is None or path in self.changed
+
+
 class GitError(Exception):
     """Raised when a git operation fails."""
 
@@ -372,6 +393,35 @@ class PreDeployCheckError(GitError):
         super().__init__(f"Pre-deploy check failed: {joined}")
 
 
+_AGE_SECRET_KEY = re.compile(r"AGE-SECRET-KEY-1[0-9A-Z]{58}")
+_AGE_RECIPIENT = re.compile(r"age1[0-9a-z]{58}")
+
+
+class SecretsError(GitError):
+    """Raised when a SOPS/age secrets operation fails during a Git operation.
+
+    Wraps the underlying SopsError so every caller that already handles
+    GitError (coordinator, commit/push services) reacts to secrets failures
+    too, instead of letting them surface as unhandled exceptions.
+    """
+
+
+class TrackedPlaintextSecretError(SecretsError):
+    """Raised when plaintext secret files are tracked while SOPS is enabled.
+
+    .gitignore has no effect on tracked files, so committing would capture
+    every later plaintext edit. Untracking is left to an explicit repair.
+    """
+
+    def __init__(self, paths: list[str]) -> None:
+        """Initialize with the tracked plaintext secret paths."""
+        self.paths = list(paths)
+        super().__init__(
+            "Refusing to commit: plaintext secret file(s) are tracked in Git "
+            "while SOPS encryption is enabled: " + ", ".join(self.paths)
+        )
+
+
 class RestoreError(GitError):
     """Base error for snapshot restore operations."""
 
@@ -408,18 +458,24 @@ class GitManager:
         git_email: str = "",
         *,
         signing_key_path: str | None = None,
+        sops_manager: SopsManager | None = None,
     ) -> None:
         """Initialize the git manager.
 
         Args:
             signing_key_path: SSH key used to sign every commit this manager
                 creates. None (the default) leaves Git's behavior untouched.
+            sops_manager: Encrypts configured secret files before commits.
+                None (the default) leaves Git's behavior untouched.
         """
         self._repo_path = repo_path
         self._git_user = git_user
         self._git_email = git_email
         self._signing_key_path = signing_key_path or None
         self._signing_failure: str | None = None
+        self._sops_manager = sops_manager
+        if sops_manager is not None:
+            sops_manager.is_committed = self._is_in_history
 
     @property
     def repo_path(self) -> str:
@@ -430,6 +486,23 @@ class GitManager:
     def signing_enabled(self) -> bool:
         """Return whether commits are signed with an SSH key."""
         return self._signing_key_path is not None
+
+    @property
+    def sops_enabled(self) -> bool:
+        """Return whether configured secrets are encrypted with SOPS."""
+        return self._sops_manager is not None
+
+    @property
+    def sops_manager(self) -> SopsManager | None:
+        """Return the SOPS manager, or None without SOPS."""
+        return self._sops_manager
+
+    def is_plain_secret_path(self, path: str) -> bool:
+        """Return whether a repo-relative path is a SOPS plaintext secret."""
+        return (
+            self._sops_manager is not None
+            and self._sops_manager.is_plain_secret_path(path)
+        )
 
     @property
     def signing_failure(self) -> str | None:
@@ -1261,16 +1334,636 @@ class GitManager:
                 raise
             await self._recover_index_lock_and_retry(err)
 
+    async def get_tracked_plain_secrets(self) -> list[str]:
+        """Return configured plaintext secret paths present in the Git index.
+
+        Uses ``ls-files -z`` so paths Git would otherwise quote (non-ASCII,
+        quotes, control characters) are returned verbatim. Symbolic links
+        (mode 120000) are skipped: Git stores only the link target, never the
+        content. SopsManager rejects a link whose target is not itself a
+        configured secret.
+        """
+        if self._sops_manager is None:
+            return []
+        output = await self._run_git("ls-files", "-s", "-z")
+        paths: set[str] = set()
+        for entry in output.split("\x00"):
+            # "<mode> <object> <stage>\t<path>"
+            info, separator, path = entry.partition("\t")
+            if not separator or info.startswith("120000 "):
+                continue
+            if self._sops_manager.is_plain_secret_path(path):
+                paths.add(path)
+        return sorted(paths)
+
+    async def untrack_plain_secrets(self) -> list[str]:
+        """Remove tracked plaintext secrets from the index, never from disk.
+
+        Only the repair flow calls this. The old plaintext stays in Git
+        history.
+        """
+        await self.assert_repository_layout_safe()
+        tracked = await self.get_tracked_plain_secrets()
+        await self._unstage_paths(tracked)
+        if tracked:
+            _LOGGER.warning(
+                "Untracked %d plaintext secret file(s) from the Git index; "
+                "files on disk were preserved, old content remains in history: %s",
+                len(tracked),
+                ", ".join(tracked),
+            )
+        return tracked
+
+    async def _is_in_history(self, path: str, blob_id: str) -> bool:
+        """Return whether HEAD's history holds ``blob_id`` at ``path``."""
+        commit = await self._run_git(
+            "log", "-1", "-m", "--full-history", "--format=%H",
+            f"--find-object={blob_id}", "HEAD", "--", path,
+            check=False,
+            extra_env={"GIT_LITERAL_PATHSPECS": "1"},
+        )
+        return bool(commit)
+
+    async def _unstage_paths(self, paths: Sequence[str]) -> None:
+        """Remove paths from the index in batches, keeping them on disk."""
+        for offset in range(0, len(paths), 100):
+            batch = paths[offset : offset + 100]
+            await self._run_git("rm", "--cached", "-f", "-q", "--", *batch)
+
+    async def _protect_sops_plaintext_secrets(self) -> None:
+        """Encrypt configured secrets and make sure their plaintext stays out.
+
+        Order matters: tracked plaintext secrets are refused before anything
+        is written, so a refused commit leaves no sidecar or .gitignore change
+        behind. Then changed secrets are encrypted, and every plaintext path
+        must be ignored; a missing rule is added, and a path that a custom
+        .gitignore re-includes refuses the commit.
+
+        Raises:
+            TrackedPlaintextSecretError: If a plaintext secret is tracked.
+            SecretsError: If encryption fails or a path cannot be ignored.
+        """
+        if self._sops_manager is None:
+            return
+
+        tracked = await self.get_tracked_plain_secrets()
+        if tracked:
+            raise TrackedPlaintextSecretError(tracked)
+
+        plain_paths = await self._encrypt_plain_secrets()
+
+        unignored = [
+            path for path in plain_paths if not await self._is_path_ignored(path)
+        ]
+        if not unignored:
+            return
+
+        await self.ensure_gitignore_patterns(
+            {f"/{path}": path for path in unignored},
+            comment=(
+                "# SOPS-managed plaintext secrets (added by git-ha-ppens) "
+                "- never commit these"
+            ),
+        )
+        # The rules above may have created .gitignore after encryption ran
+        # ensure_sops_gitignore(), which skips a missing file.
+        try:
+            await self._sops_manager.ensure_sops_gitignore()
+        except OSError as err:
+            raise SecretsError(f"Could not update .gitignore: {err}") from err
+        remaining = [
+            path for path in unignored if not await self._is_path_ignored(path)
+        ]
+        if remaining:
+            raise SecretsError(
+                "Refusing to commit: plaintext secret file(s) are still not "
+                "covered by .gitignore after adding ignore rules: "
+                + ", ".join(remaining)
+                + ". Remove the .gitignore rule that re-includes them "
+                "(a pattern starting with '!')."
+            )
+
+    async def _encrypt_plain_secrets(self) -> list[str]:
+        """Encrypt changed plain secrets and return every plain secret path.
+
+        A secret whose sidecar Git ignores, such as one inside an ignored
+        custom_components/ directory, is not encrypted: its sidecar could
+        never be committed. Its plaintext is still checked like any other.
+        An existing sidecar is always kept up to date, even an ignored one:
+        it may be tracked, and decrypting it must never bring back older
+        content. Staging never adds an ignored sidecar that is not tracked.
+
+        Raises:
+            SecretsError: If a secret cannot be found or encrypted.
+        """
+        try:
+            # Sidecars must be unignored before checking which ones Git ignores.
+            await self._sops_manager.ensure_sops_gitignore()
+            await self._sops_manager.adopt_changed_sidecars()
+            plain_paths = await asyncio.to_thread(
+                self._sops_manager.resolve_plain_secret_files
+            )
+            to_encrypt = []
+            for path in plain_paths:
+                enc_rel = self._sops_manager.get_encrypted_relative_path(path)
+                if await asyncio.to_thread(
+                    os.path.isfile, os.path.join(self._repo_path, enc_rel)
+                ) or not await self._is_path_ignored(enc_rel):
+                    to_encrypt.append(path)
+            await self._sops_manager.sync_secrets_to_encrypted(to_encrypt)
+        except (SopsError, OSError) as err:
+            raise SecretsError(f"Could not encrypt secrets: {err}") from err
+        return plain_paths
+
+    async def _find_age_keys(self, *where: str) -> list[str]:
+        """Return the files holding an age key that can decrypt these secrets.
+
+        That is the configured key and every key whose recipient .sops.yaml
+        names or ever named: a replaced key still opens the older secrets.
+
+        Args:
+            where: "--cached" for the index, or commits, whose results are
+                prefixed with "<commit>:".
+
+        Raises:
+            SecretsError: If the search itself fails, so that a failed search
+                never counts as "not found".
+        """
+        cached = ["--cached"] if where == ("--cached",) else []
+        commits = [] if cached else list(where)
+        try:
+            process = await asyncio.create_subprocess_exec(
+                "git", "-C", self._repo_path, "grep", *cached,
+                "-a", "-o", "-z", "-E", _AGE_SECRET_KEY.pattern, *commits, "--",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env={**os.environ, "LC_ALL": "C", **self._git_config_env()},
+            )
+            stdout, stderr = await process.communicate()
+        except OSError as err:
+            raise SecretsError(f"Could not search for age keys: {err}") from err
+        # "git grep" exits with 1 when nothing matches.
+        if process.returncode not in (0, 1):
+            raise SecretsError(
+                "Could not search for age keys: "
+                + stderr.decode("utf-8", errors="replace").strip()
+            )
+        matches = re.findall(
+            rf"([^\0]+)\0({_AGE_SECRET_KEY.pattern})\n",
+            stdout.decode("utf-8", errors="replace"),
+        )
+        if not matches:
+            return []
+        recipients = await self._get_own_recipients()
+        own = []
+        for name, key in matches:
+            try:
+                recipient = age_secret_to_recipient(key)
+            except SopsError:
+                # Not a key: it fails the checksum, as an example would.
+                continue
+            if key == self._sops_manager.age_key or recipient in recipients:
+                own.append(name)
+        return list(dict.fromkeys(own))
+
+    async def _get_own_recipients(self) -> set[str]:
+        """Return every age recipient .sops.yaml names or ever named."""
+        history = ""
+        if await self.has_commits():
+            history = await self._run_git(
+                "log", "--all", "-m", "-p", "--text", "--format=", "--",
+                ".sops.yaml",
+            )
+        try:
+            current = await asyncio.to_thread(
+                Path(self._repo_path, ".sops.yaml").read_text,
+                encoding="utf-8",
+                errors="replace",
+            )
+        except FileNotFoundError:
+            current = ""
+        except OSError as err:
+            raise SecretsError(f"Could not read .sops.yaml: {err}") from err
+        return set(_AGE_RECIPIENT.findall(f"{history}\n{current}"))
+
+    async def _assert_age_key_not_outgoing(self) -> None:
+        """Refuse a push of commits that hold an age key of these secrets.
+
+        Raises:
+            SecretsError: If an unpushed commit holds such a key.
+        """
+        commits = (
+            await self._run_git(
+                "log", "-m", "--text", "--format=%H", "-G", "AGE-SECRET-KEY-1",
+                "HEAD", "--not", "--remotes=origin",
+            )
+        ).split()
+        commits = list(dict.fromkeys(commits))
+        for offset in range(0, len(commits), 100):
+            found = await self._find_age_keys(*commits[offset : offset + 100])
+            if not found:
+                continue
+            paths = sorted({name.partition(":")[2] for name in found})
+            raise SecretsError(
+                "Refusing to push: unpushed commits hold an age secret key in "
+                + ", ".join(paths)
+                + ". Remove those commits from the history."
+            )
+
+    async def _assert_no_secrets_staged(self) -> None:
+        """Unstage secrets that staging added to the index.
+
+        These are plaintext secrets and files holding an age key of theirs.
+
+        ``_protect_sops_plaintext_secrets`` ensures no plaintext secret was in
+        the index before staging, so removing any found here restores its
+        previous index state. This covers secret files the earlier checks did
+        not see, such as one created while staging.
+
+        Raises:
+            SecretsError: If a plaintext secret was staged, or the index holds
+                an age key of these secrets.
+        """
+        staged = await self.get_tracked_plain_secrets()
+        if not staged:
+            with_key = await self._find_age_keys("--cached")
+            if not with_key:
+                return
+            # Unlike a secret, such a file may be tracked already, and
+            # "rm --cached" would stage its deletion.
+            literal = {"GIT_LITERAL_PATHSPECS": "1"}
+            if await self.has_commits():
+                await self._run_git(
+                    "reset", "-q", "--", *with_key, extra_env=literal
+                )
+            else:
+                await self._unstage_paths(with_key)
+            raise SecretsError(
+                "Refusing to commit: an age secret key of these secrets is in "
+                + ", ".join(with_key)
+                + ". Add such files to .gitignore and remove tracked ones with "
+                "'git rm --cached'. A key that was already pushed must be "
+                "replaced."
+            )
+        await self._unstage_paths(staged)
+        raise SecretsError(
+            "Refusing to commit: plaintext secret file(s) were not ignored by "
+            ".gitignore and have been unstaged again: " + ", ".join(staged)
+            + ". Commit again to encrypt them, or check .gitignore for a "
+            "rule that re-includes them."
+        )
+
+    async def commit_protected_secrets(
+        self,
+        message: str = "Auto: encrypt secrets before merging remote changes",
+    ) -> bool:
+        """Encrypt local secret edits and commit only the SOPS files.
+
+        Used before a merge, where decrypting the merged sidecars would
+        otherwise overwrite a plaintext edit that no commit holds yet, and
+        after a key rotation. Only sidecars, .sops.yaml and .gitignore are
+        committed; other changes stay as they are.
+
+        Returns:
+            True if a commit was created.
+
+        Raises:
+            TrackedPlaintextSecretError: If a plaintext secret is tracked.
+            SecretsError: If SOPS fails or a plaintext secret would be staged.
+        """
+        await self._protect_sops_plaintext_secrets()
+        try:
+            pairs = await asyncio.to_thread(
+                self._sops_manager.resolve_encrypted_secret_files
+            )
+        except (SopsError, OSError) as err:
+            raise SecretsError(f"Could not find encrypted secrets: {err}") from err
+
+        candidates = sorted(
+            {enc_rel for enc_rel, _ in pairs} | {".sops.yaml", ".gitignore"}
+        )
+        literal = {"GIT_LITERAL_PATHSPECS": "1"}
+        modified = await self._run_git(
+            "diff", "--name-only", "--no-renames", "-z", "HEAD",
+            "--", *candidates,
+            extra_env=literal,
+        )
+        untracked = await self._run_git(
+            "ls-files", "--others", "--exclude-standard", "-z",
+            "--", *candidates,
+            extra_env=literal,
+        )
+        changed = sorted(
+            {path for path in f"{modified}\x00{untracked}".split("\x00") if path}
+        )
+        if not changed:
+            return False
+
+        # A tracked sidecar may sit in an ignored directory, and "git add"
+        # refuses ignored paths, so tracked paths are staged with "-u".
+        tracked = [path for path in modified.split("\x00") if path]
+        new = [path for path in untracked.split("\x00") if path]
+        if tracked:
+            await self._run_git("add", "-u", "--", *tracked, extra_env=literal)
+        if new:
+            await self._run_git("add", "--", *new, extra_env=literal)
+        await self._assert_no_secrets_staged()
+        await self._run_git(
+            "commit", "-m", message,
+            "--", *changed,
+            extra_env=literal,
+        )
+        return True
+
+    async def _backup_plain_secrets(self) -> dict[str, bytes | None] | None:
+        """Snapshot the plaintext secrets before a merge; None without SOPS.
+
+        Raises:
+            SecretsError: If a file cannot be backed up safely.
+        """
+        if self._sops_manager is None:
+            return None
+        # A tracked plaintext secret refuses the operation untouched.
+        tracked = await self.get_tracked_plain_secrets()
+        try:
+            if not tracked:
+                # Before the snapshot, so it does not count as a saved edit.
+                await self._sops_manager.adopt_changed_sidecars()
+            return await asyncio.to_thread(self._sops_manager.backup_plain_secrets)
+        except (SopsError, OSError) as err:
+            raise SecretsError(
+                f"Could not back up secrets: {err}"
+            ) from err
+
+    def _read_plain_secret(self, plain_rel: str) -> bytes | None:
+        """Return a plaintext secret's content, or None if it does not exist."""
+        try:
+            return (Path(self._repo_path) / plain_rel).read_bytes()
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+
+    def _plain_secrets_changed_by_git(self, merged: _MergedSecrets) -> dict[str, bytes]:
+        """Return the existing backed-up files Git changed and nothing decrypted."""
+        changed: dict[str, bytes] = {}
+        for plain_rel, content in merged.backup.items():
+            if (
+                content is None
+                or plain_rel in merged.written
+                or not merged.touched(plain_rel)
+            ):
+                continue
+            try:
+                if self._read_plain_secret(plain_rel) == content:
+                    continue
+            except OSError:
+                pass
+            changed[plain_rel] = content
+        return changed
+
+    def _sidecars_to_decrypt(
+        self, pairs: Sequence[tuple[str, str]], merged: _MergedSecrets
+    ) -> tuple[list[tuple[str, str]], list[str]]:
+        """Return the sidecars to decrypt and the secrets saved meanwhile.
+
+        A sidecar is decrypted if Git changed it or its plaintext is missing.
+        A plaintext that differs from the backup although Git did not write
+        it was saved while the operation ran; its sidecar is not decrypted.
+        """
+        selected: list[tuple[str, str]] = []
+        saved: list[str] = []
+        for enc_rel, plain_rel in pairs:
+            current = self._read_plain_secret(plain_rel)
+            if current is not None and not merged.touched(enc_rel):
+                continue
+            if (
+                current is not None
+                and current != merged.backup.get(plain_rel)
+                and not merged.touched(plain_rel)
+            ):
+                saved.append(plain_rel)
+                continue
+            selected.append((enc_rel, plain_rel))
+        return selected, saved
+
+    def _plain_secrets_to_roll_back(
+        self, merged: _MergedSecrets
+    ) -> tuple[dict[str, bytes | None], list[str]]:
+        """Split the backup into files to put back and files saved meanwhile.
+
+        A file is put back if it is missing, Git may have changed it, or it
+        still holds what decrypting wrote.
+        """
+        restore: dict[str, bytes | None] = {}
+        saved: list[str] = []
+        for plain_rel, content in merged.backup.items():
+            try:
+                current = self._read_plain_secret(plain_rel)
+            except OSError:
+                restore[plain_rel] = content
+                continue
+            if current == content:
+                continue
+            if (
+                current is None
+                or merged.touched(plain_rel)
+                or merged.written.get(plain_rel) == current
+            ):
+                restore[plain_rel] = content
+            else:
+                saved.append(plain_rel)
+        return restore, saved
+
+    async def _paths_changed_since(
+        self, old: str, new: str | None = None
+    ) -> set[str] | None:
+        """Return the paths that differ between ``old`` and ``new``.
+
+        Without ``new`` the index is compared. None means ``old`` is unknown,
+        so any path may have changed.
+        """
+        if not old:
+            return None
+        revisions = (old, new) if new else ("--cached", old)
+        output = await self._run_git(
+            "diff", "--name-only", "--no-renames", "-z", *revisions
+        )
+        return {path for path in output.split("\x00") if path}
+
+    async def _paths_changed_by_failed_merge(self, old: str) -> set[str] | None:
+        """Return the paths a failed merge from ``old`` may have changed.
+
+        Without MERGE_HEAD the merge stopped before touching the working
+        tree. None means the paths are unknown.
+        """
+        try:
+            if not await self._run_git(
+                "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False
+            ):
+                return set()
+            return await self._paths_changed_since(old, "MERGE_HEAD")
+        except GitError as err:
+            _LOGGER.debug("Could not list the paths of the failed merge: %s", err)
+            return None
+
+    async def _track_merged_secrets(
+        self, backup: dict[str, bytes | None], old: str, new: str | None = None
+    ) -> _MergedSecrets:
+        """Return what a merge or restore from ``old`` may change.
+
+        The merged sidecars' new targets are added to the backup as absent:
+        decrypting creates these files, so a rollback must remove them again.
+
+        Raises:
+            SecretsError: If the sidecars cannot be listed.
+            GitError: If the changed paths cannot be listed.
+        """
+        try:
+            pairs = await asyncio.to_thread(
+                self._sops_manager.resolve_encrypted_secret_files
+            )
+        except (SopsError, OSError) as err:
+            raise SecretsError(f"Could not find encrypted secrets: {err}") from err
+        return _MergedSecrets(
+            backup={**{plain_rel: None for _, plain_rel in pairs}, **backup},
+            changed=await self._paths_changed_since(old, new),
+        )
+
+    async def _apply_merged_secrets(self, merged: _MergedSecrets) -> None:
+        """Decrypt the sidecars a merge or restore changed, keeping local edits.
+
+        Only a sidecar that Git changed, or whose plaintext is missing, is
+        decrypted, so a secret saved while the operation ran is kept. If Git
+        changed its sidecar as well, the operation fails instead of replacing
+        either version. A merge deletes a plaintext secret that the remote
+        stopped tracking and overwrites one that the remote tracks again;
+        such a file gets its local content back unless it was decrypted. A
+        file the merge added is kept.
+
+        Raises:
+            SecretsError: If decryption or the restore fails, or a secret was
+                saved that the operation also changes.
+        """
+        try:
+            pairs = await asyncio.to_thread(
+                self._sops_manager.resolve_encrypted_secret_files
+            )
+            selected, saved = await asyncio.to_thread(
+                self._sidecars_to_decrypt, pairs, merged
+            )
+            if saved:
+                raise SecretsError(
+                    "Kept secret file(s) saved while this operation ran, "
+                    "because the operation also changes them: "
+                    + ", ".join(saved)
+                    + ". It was rolled back so neither change is lost; "
+                    "resolve the conflict before syncing again."
+                )
+            await self._sops_manager.sync_encrypted_to_secrets(
+                selected, merged.written
+            )
+            changed = await asyncio.to_thread(
+                self._plain_secrets_changed_by_git, merged
+            )
+            if changed:
+                _LOGGER.warning(
+                    "Restoring the local content of plaintext secret file(s) "
+                    "that were changed without a sidecar: %s",
+                    ", ".join(changed),
+                )
+                await asyncio.to_thread(
+                    self._sops_manager.restore_plain_secrets_backup, changed
+                )
+        except (SopsError, OSError) as err:
+            raise SecretsError(
+                f"Could not decrypt secrets: {err}"
+            ) from err
+
+    async def _roll_back_merged_secrets(
+        self,
+        head: str,
+        merged: _MergedSecrets,
+        sync_state: dict[str, dict[str, str | None]],
+    ) -> None:
+        """Undo a merge, then put back the plaintext secrets from before it.
+
+        Git goes first because resetting can delete or overwrite plaintext
+        files. Failures are logged and never replace the error that caused
+        the rollback.
+
+        Args:
+            head: HEAD before the merge.
+            merged: What the merge may have changed.
+        """
+        try:
+            if await self._run_git(
+                "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False
+            ):
+                await self._run_git("merge", "--abort", check=False)
+            if head and await self.get_head_sha() != head:
+                # --keep leaves edits to files the merge did not touch.
+                await self._run_git("reset", "--keep", head)
+        except GitError as err:
+            _LOGGER.error("Could not roll back the merge to %s: %s", head[:8], err)
+        await self._restore_plain_secrets_after_failure(merged, sync_state)
+
+    def _sync_state(self) -> dict[str, dict[str, str | None]] | None:
+        """Snapshot the sync base right before Git changes files."""
+        if self._sops_manager is None:
+            return None
+        return self._sops_manager.sync_state()
+
+    async def _restore_plain_secrets_after_failure(
+        self,
+        merged: _MergedSecrets,
+        sync_state: dict[str, dict[str, str | None]],
+    ) -> None:
+        """Put back what the operation changed; log instead of raising.
+
+        A secret saved while the operation ran is kept. The sync base goes
+        back too: if Git could not be reset, the merged sidecars then count as
+        newer than the restored plaintext instead of the other way round.
+        """
+        await self._sops_manager.restore_sync_state(sync_state)
+        try:
+            restore, saved = await asyncio.to_thread(
+                self._plain_secrets_to_roll_back, merged
+            )
+            if saved:
+                _LOGGER.warning(
+                    "Kept plaintext secret file(s) saved during the failed "
+                    "merge or restore: %s",
+                    ", ".join(saved),
+                )
+            if restore:
+                await asyncio.to_thread(
+                    self._sops_manager.restore_plain_secrets_backup, restore
+                )
+        except SopsError as err:
+            _LOGGER.error(
+                "Could not restore plaintext secret files after a failed "
+                "merge or restore. Their previous content may be lost; "
+                "restore them from a backup: %s",
+                err,
+            )
+
     async def commit(self, message: str | None = None) -> CommitInfo | None:
         """Stage all changes and create a commit.
+
+        With SOPS enabled, secrets are encrypted first and a plaintext secret
+        never reaches the commit.
 
         Args:
             message: Commit message. If None, auto-generates one.
 
         Returns:
             CommitInfo for the new commit, or None if nothing to commit.
+
+        Raises:
+            TrackedPlaintextSecretError: If a plaintext secret is tracked.
+            SecretsError: If SOPS fails or a plaintext secret would be staged.
         """
         await self.assert_repository_layout_safe()
+        await self._protect_sops_plaintext_secrets()
 
         # Check for changes
         porcelain = await self._run_git("status", "--porcelain")
@@ -1284,6 +1977,8 @@ class GitManager:
 
         # Stage all changes (respecting .gitignore)
         await self._stage_all_with_index_lock_recovery()
+        if self._sops_manager is not None:
+            await self._assert_no_secrets_staged()
         changed_files_output = await self._run_git(
             "diff", "--cached", "--name-only"
         )
@@ -1386,6 +2081,12 @@ class GitManager:
         merged history is pushed. A failed validation restores the exact local
         state from before the merge and leaves the remote untouched.
 
+        With SOPS enabled, local secret edits are encrypted and committed
+        before a fallback merge, and the sidecars it changed are decrypted. A
+        failure after the merge rolls back HEAD and the plaintext secrets. A
+        secret saved during the merge is kept; if the merge changes it too,
+        the push fails with SecretsError.
+
         Args:
             validate: Optional async callback run after a fallback merge. It
                 returns a list of error messages; if non-empty, the merge is
@@ -1398,6 +2099,7 @@ class GitManager:
             PreDeployCheckError: If a fallback merge fails validation.
             RemotePushRejectedError: If the remote rejects the push and the
                 fallback cannot resolve it.
+            SecretsError: If SOPS fails during the fallback merge.
             GitError: If the push or fallback merge fails.
         """
         await self.assert_repository_layout_safe()
@@ -1409,6 +2111,9 @@ class GitManager:
                 "Please set a valid remote URL in the integration options "
                 "(Settings → Devices & Services → git-ha-ppens → Configure)."
             )
+
+        if self._sops_manager is not None and await self.has_commits():
+            await self._assert_age_key_not_outgoing()
 
         branch = await self._run_git("rev-parse", "--abbrev-ref", "HEAD")
         has_upstream = await self._has_upstream()
@@ -1509,47 +2214,88 @@ class GitManager:
                 and "fatal" not in remote_exists.lower()
             )
 
-            if has_remote_commits:
-                # Remote has commits — merge allowing unrelated histories
-                _LOGGER.info(
-                    "Remote has existing commits — merging with allow-unrelated-histories"
-                )
-                try:
-                    await self._run_git(
-                        "merge", "--allow-unrelated-histories", "--no-edit",
-                        *self._merge_commit_args(),
-                        remote_ref,
-                    )
-                    await self._commit_pending_merge()
-                except CommitSigningError:
-                    # Not a rejection: the merge itself could not be signed.
-                    raise
-                except GitError as conflict_err:
-                    if rejection is None:
-                        raise
-                    # The push stays rejected until the user resolves this.
-                    raise RemotePushRejectedError(
-                        f"{conflict_err}\n{rejection}", rejection.reason
-                    ) from conflict_err
-            # else: remote branch is empty, straight push should work
+            plain_secrets_backup: dict[str, bytes | None] | None = None
+            if has_remote_commits and self._sops_manager is not None:
+                # Snapshot first: a secret saved after the encryption below
+                # then differs from the snapshot and counts as saved during
+                # the merge.
+                plain_secrets_backup = await self._backup_plain_secrets()
+                if await self.commit_protected_secrets():
+                    ahead += 1
+                    pre_merge_head = await self.get_head_sha()
 
-            # Only validate when this fallback actually imported remote
-            # commits. A normal fast-forward push never reaches this path.
-            post_merge_head = await self.get_head_sha()
-            if (
-                validate is not None
-                and pre_merge_head
-                and post_merge_head != pre_merge_head
-            ):
-                errors = await validate()
-                if errors:
-                    _LOGGER.warning(
-                        "Pre-deploy check failed after push fallback merge; "
-                        "rolling back to %s",
-                        pre_merge_head[:8],
+            rollback = (
+                _MergedSecrets(plain_secrets_backup)
+                if plain_secrets_backup is not None
+                else None
+            )
+            sync_state = self._sync_state()
+            try:
+                if has_remote_commits:
+                    # Remote has commits — merge allowing unrelated histories
+                    _LOGGER.info(
+                        "Remote has existing commits — merging with allow-unrelated-histories"
                     )
-                    await self.reset_hard(pre_merge_head)
-                    raise PreDeployCheckError(errors)
+                    try:
+                        await self._run_git(
+                            "merge", "--allow-unrelated-histories", "--no-edit",
+                            *self._merge_commit_args(),
+                            remote_ref,
+                        )
+                        await self._commit_pending_merge()
+                    except GitError as conflict_err:
+                        if rollback is not None:
+                            rollback.changed = (
+                                await self._paths_changed_by_failed_merge(
+                                    pre_merge_head
+                                )
+                            )
+                        # A signing failure is not a rejection: the merge
+                        # itself could not be signed.
+                        if (
+                            isinstance(conflict_err, CommitSigningError)
+                            or rejection is None
+                        ):
+                            raise
+                        # The push stays rejected until the user resolves this.
+                        raise RemotePushRejectedError(
+                            f"{conflict_err}\n{rejection}", rejection.reason
+                        ) from conflict_err
+                # else: remote branch is empty, straight push should work
+
+                # Only validate when this fallback actually imported remote
+                # commits. A normal fast-forward push never reaches this path.
+                post_merge_head = await self.get_head_sha()
+                if (
+                    plain_secrets_backup is not None
+                    and post_merge_head != pre_merge_head
+                ):
+                    rollback = await self._track_merged_secrets(
+                        plain_secrets_backup, pre_merge_head, post_merge_head
+                    )
+                    await self._apply_merged_secrets(rollback)
+                if (
+                    validate is not None
+                    and pre_merge_head
+                    and post_merge_head != pre_merge_head
+                ):
+                    errors = await validate()
+                    if errors:
+                        _LOGGER.warning(
+                            "Pre-deploy check failed after push fallback merge; "
+                            "rolling back to %s",
+                            pre_merge_head[:8],
+                        )
+                        await self.reset_hard(pre_merge_head)
+                        raise PreDeployCheckError(errors)
+            except BaseException:
+                if rollback is not None:
+                    await asyncio.shield(
+                        self._roll_back_merged_secrets(
+                            pre_merge_head, rollback, sync_state
+                        )
+                    )
+                raise
 
             # Retry push
             await self._run_git("push", "-u", "origin", branch)
@@ -1604,8 +2350,19 @@ class GitManager:
         Returns:
             Pull result containing the number of commits and changed files.
 
+        With SOPS enabled, the sidecars the merge changed are decrypted. If
+        anything fails after the merge, HEAD and the plaintext secrets are
+        both rolled back. A secret saved during the pull is kept; if the merge
+        changes it too, the pull fails with SecretsError.
+        Such a rollback keeps uncommitted edits to files the merge did not
+        change. As without SOPS, a failed validation with backup=False
+        hard-resets and so discards them; plaintext secret edits are restored.
+
         Raises:
             PreDeployCheckError: If validation fails (after rolling back).
+            TrackedPlaintextSecretError: If backup is True and a plaintext
+                secret is tracked.
+            SecretsError: If SOPS fails (after rolling back).
             GitError: If the pull itself fails.
         """
         await self.assert_repository_layout_safe()
@@ -1618,16 +2375,29 @@ class GitManager:
                 "(Settings → Devices & Services → git-ha-ppens → Configure)."
             )
 
-        # Backup uncommitted changes before pull
+        # Backup uncommitted changes before pull. Secret edits are encrypted
+        # first, so the backup commit holds them and decrypting the merged
+        # sidecars cannot overwrite them. The plaintext snapshot comes first
+        # in both branches: a secret saved after the encryption then differs
+        # from it and counts as saved during the pull.
+        plain_secrets_backup = await self._backup_plain_secrets()
         if backup:
+            await self._protect_sops_plaintext_secrets()
             porcelain = await self._run_git("status", "--porcelain")
             if porcelain:
                 await self._run_git("add", "-A")
+                if self._sops_manager is not None:
+                    await self._assert_no_secrets_staged()
                 await self._run_git(
                     "commit", "-m",
                     "Backup: auto-saved before pull"
                 )
                 _LOGGER.info("Created backup commit before pull")
+        elif self._sops_manager is not None:
+            # Without a backup commit the edit lives in the sidecar: Git
+            # refuses a merge that would overwrite it, or decrypting the
+            # merged sidecar brings it back.
+            await self._encrypt_plain_secrets()
 
         # Get commit count before pull
         try:
@@ -1642,46 +2412,76 @@ class GitManager:
         pre_pull_head = await self.get_head_sha()
 
         branch = await self._run_git("rev-parse", "--abbrev-ref", "HEAD")
+        # Plaintext secrets are put back only if the merge or the decryption
+        # may have changed them. A pull that failed before merging, such as
+        # one that could not reach the remote, leaves them alone.
+        rollback: _MergedSecrets | None = None
+        sync_state = self._sync_state()
         try:
-            # Select merge semantics explicitly. Modern Git refuses divergent
-            # pulls when neither a repository nor global preference is set.
-            # Keep the integration deterministic without persisting a setting
-            # that would also affect the user's own Git commands.
-            await self._run_git(
-                "pull",
-                "--no-rebase",
-                "--no-edit",
-                *self._merge_commit_args(),
-                "origin",
-                branch,
-            )
-            await self._commit_pending_merge()
-        except GitError:
-            # A failed merge can leave MERGE_HEAD, conflict markers, and an
-            # unmerged index behind. Abort best-effort before surfacing the
-            # original pull error; for failures before a merge this is a no-op.
-            await self._run_git("merge", "--abort", check=False)
-            raise
-
-        # Count new commits
-        try:
-            count_after = int(
-                await self._run_git("rev-list", "--count", "HEAD")
-            )
-            pulled = count_after - count_before
-        except (GitError, ValueError):
-            pulled = 0
-
-        # Pre-deploy gate: validate the merged result before keeping it.
-        if validate is not None and pulled > 0 and pre_pull_head:
-            errors = await validate()
-            if errors:
-                _LOGGER.warning(
-                    "Pre-deploy check failed after pull; rolling back to %s",
-                    pre_pull_head[:8],
+            try:
+                # Select merge semantics explicitly. Modern Git refuses divergent
+                # pulls when neither a repository nor global preference is set.
+                # Keep the integration deterministic without persisting a setting
+                # that would also affect the user's own Git commands.
+                await self._run_git(
+                    "pull",
+                    "--no-rebase",
+                    "--no-edit",
+                    *self._merge_commit_args(),
+                    "origin",
+                    branch,
                 )
-                await self.reset_hard(pre_pull_head)
-                raise PreDeployCheckError(errors)
+                await self._commit_pending_merge()
+            except GitError:
+                # A failed merge can leave MERGE_HEAD, conflict markers, and an
+                # unmerged index behind. Abort best-effort before surfacing the
+                # original pull error; for failures before a merge this is a no-op.
+                if plain_secrets_backup is not None and await self._run_git(
+                    "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False
+                ):
+                    rollback = _MergedSecrets(
+                        plain_secrets_backup,
+                        await self._paths_changed_by_failed_merge(pre_pull_head),
+                    )
+                await self._run_git("merge", "--abort", check=False)
+                raise
+
+            # Count new commits
+            try:
+                count_after = int(
+                    await self._run_git("rev-list", "--count", "HEAD")
+                )
+                pulled = count_after - count_before
+            except (GitError, ValueError):
+                pulled = 0
+
+            if plain_secrets_backup is not None and (
+                pulled > 0 or await self.get_head_sha() != pre_pull_head
+            ):
+                rollback = _MergedSecrets(plain_secrets_backup)
+                rollback = await self._track_merged_secrets(
+                    plain_secrets_backup, pre_pull_head, "HEAD"
+                )
+                await self._apply_merged_secrets(rollback)
+
+            # Pre-deploy gate: validate the merged result before keeping it.
+            if validate is not None and pulled > 0 and pre_pull_head:
+                errors = await validate()
+                if errors:
+                    _LOGGER.warning(
+                        "Pre-deploy check failed after pull; rolling back to %s",
+                        pre_pull_head[:8],
+                    )
+                    await self.reset_hard(pre_pull_head)
+                    raise PreDeployCheckError(errors)
+        except BaseException:
+            if rollback is not None:
+                await asyncio.shield(
+                    self._roll_back_merged_secrets(
+                        pre_pull_head, rollback, sync_state
+                    )
+                )
+            raise
 
         changed_files: list[str] = []
         if pre_pull_head:
@@ -1857,9 +2657,42 @@ class GitManager:
                 continue
         return additions, deletions, binary_files
 
+    async def _assert_no_plain_secrets_in_tree(self, target_hash: str) -> None:
+        """Refuse a restore target whose tree tracks a plaintext secret.
+
+        Restoring it would commit that plaintext again. Symbolic links
+        (mode 120000) are skipped, as in ``get_tracked_plain_secrets``.
+
+        Raises:
+            InvalidRestoreTargetError: If the tree tracks a plaintext secret.
+        """
+        if self._sops_manager is None:
+            return
+        output = await self._run_git("ls-tree", "-r", "-z", target_hash)
+        paths: list[str] = []
+        for entry in output.split("\x00"):
+            # "<mode> <type> <object>\t<path>"
+            info, separator, path = entry.partition("\t")
+            if not separator or info.startswith("120000 "):
+                continue
+            if self._sops_manager.is_plain_secret_path(path):
+                paths.append(path)
+        if paths:
+            raise InvalidRestoreTargetError(
+                "The selected commit tracks plaintext secret file(s) and "
+                "cannot be restored while SOPS encryption is enabled: "
+                + ", ".join(paths)
+            )
+
     async def get_restore_preview(self, commit_ref: str) -> RestorePreview:
-        """Build a non-mutating preview of restoring a historical commit."""
+        """Build a non-mutating preview of restoring a historical commit.
+
+        Raises:
+            InvalidRestoreTargetError: If the target is invalid, matches HEAD,
+                or tracks a plaintext secret while SOPS is enabled.
+        """
         target = await self.resolve_restore_target(commit_ref)
+        await self._assert_no_plain_secrets_in_tree(target.hash)
         source_head = await self.get_head_sha()
         commits = await self._get_restore_commits(target.hash, source_head)
         changed_files = await self._get_restore_file_changes(
@@ -1888,13 +2721,34 @@ class GitManager:
         expected_head: str,
         validate: Callable[[], Awaitable[list[str]]] | None = None,
     ) -> RestoreResult:
-        """Restore a historical tree as a new commit without rewriting history."""
+        """Restore a historical tree as a new commit without rewriting history.
+
+        With SOPS enabled, pending secret edits are encrypted first, so they
+        show up as local changes and refuse the restore. The sidecars the
+        restore changes are decrypted; if anything fails, HEAD and the
+        plaintext secrets are both rolled back. A secret saved during the
+        restore is kept; if the restore changes it too, it fails with
+        SecretsError.
+
+        Raises:
+            InvalidRestoreTargetError: If the target is invalid or tracks a
+                plaintext secret while SOPS is enabled.
+            DirtyWorkingTreeError: If there are local changes.
+            StaleRestorePreviewError: If HEAD changed since the preview.
+            RestoreValidationError: If validation fails (after rolling back).
+            TrackedPlaintextSecretError: If a plaintext secret is tracked.
+            SecretsError: If SOPS fails (after rolling back).
+        """
         await self.assert_repository_layout_safe()
         current_head = await self.get_head_sha()
         if current_head != expected_head:
             raise StaleRestorePreviewError(
                 "Repository history changed after the restore preview was created"
             )
+        # Snapshot before encrypting: a secret saved afterwards then differs
+        # from it and counts as saved during the restore.
+        plain_secrets_backup = await self._backup_plain_secrets()
+        await self._protect_sops_plaintext_secrets()
         if not await self.is_worktree_clean():
             raise DirtyWorkingTreeError(
                 "Commit, sync, or discard all local changes before restoring"
@@ -1909,6 +2763,12 @@ class GitManager:
         original_head = current_head
         restore_verified = False
         restore_commit: CommitInfo | None = None
+        rollback = (
+            _MergedSecrets(plain_secrets_backup)
+            if plain_secrets_backup is not None
+            else None
+        )
+        sync_state = self._sync_state()
         try:
             await self._run_git(
                 "read-tree", "--reset", "-u", preview.target.hash
@@ -1920,6 +2780,12 @@ class GitManager:
                 raise InvalidRestoreTargetError(
                     "The selected commit has the same tracked file tree as HEAD"
                 )
+
+            if plain_secrets_backup is not None:
+                rollback = await self._track_merged_secrets(
+                    plain_secrets_backup, original_head
+                )
+                await self._apply_merged_secrets(rollback)
 
             if validate is not None:
                 errors = await validate()
@@ -1955,6 +2821,12 @@ class GitManager:
                         "Could not roll back failed restore to %s: %s",
                         original_head[:8],
                         rollback_err,
+                    )
+                if rollback is not None:
+                    await asyncio.shield(
+                        self._restore_plain_secrets_after_failure(
+                            rollback, sync_state
+                        )
                     )
             raise
 
@@ -2008,44 +2880,51 @@ class GitManager:
 
     async def get_diff(self) -> str:
         """Get the current diff of uncommitted changes."""
-        try:
-            diff = await self._run_git("diff")
-            staged_diff = await self._run_git("diff", "--cached")
-            combined = ""
-            if diff:
-                combined += diff
-            if staged_diff:
-                if combined:
-                    combined += "\n"
-                combined += staged_diff
-            return combined
-        except GitError:
-            return ""
+        return await self._get_uncommitted_diff()
 
     async def get_ai_diff(self) -> str:
         """Get a context-free word diff optimized for AI summarization."""
-        word_diff_args = (
+        return await self._get_uncommitted_diff(
             "--no-ext-diff",
             "--no-color",
             "--unified=0",
             "--word-diff=porcelain",
             "--word-diff-regex=[[:alnum:]_./:@+-]+|[^[:space:]]",
         )
+
+    async def _get_uncommitted_diff(self, *options: str) -> str:
+        """Return the unstaged and staged changes, or "" if Git fails.
+
+        With SOPS enabled, plaintext secrets are left out and age keys are
+        redacted: the result is shown to users and sent to AI agents.
+        """
         try:
-            diff = await self._run_git("diff", *word_diff_args)
-            staged_diff = await self._run_git(
-                "diff", "--cached", *word_diff_args
-            )
-            combined = ""
-            if diff:
-                combined += diff
-            if staged_diff:
-                if combined:
-                    combined += "\n"
-                combined += staged_diff
-            return combined
+            parts = []
+            for source in ((), ("--cached",)):
+                exclude = await self._plain_secret_exclusions(*source)
+                parts.append(
+                    await self._run_git("diff", *source, *options, *exclude)
+                )
         except GitError:
             return ""
+        combined = "\n".join(part for part in parts if part)
+        if self._sops_manager is None:
+            return combined
+        return _AGE_SECRET_KEY.sub("AGE-SECRET-KEY-[REDACTED]", combined)
+
+    async def _plain_secret_exclusions(self, *source: str) -> list[str]:
+        """Return diff arguments that leave out changed plaintext secrets."""
+        if self._sops_manager is None:
+            return []
+        changed = await self._run_git(
+            "diff", *source, "--name-only", "--no-renames", "-z"
+        )
+        secrets = [
+            f":(exclude,top,literal){path}"
+            for path in changed.split("\x00")
+            if path and self.is_plain_secret_path(path)
+        ]
+        return ["--", *secrets] if secrets else []
 
     async def setup_gitignore(
         self,
@@ -2186,7 +3065,11 @@ class GitManager:
             )
             tracked_files.update(path for path in output.split("\x00") if path)
 
-        sorted_files = sorted(tracked_files)
+        # A tracked plaintext secret stays tracked: removing it here would
+        # delete it from other clones without the repair's warning.
+        sorted_files = sorted(
+            path for path in tracked_files if not self.is_plain_secret_path(path)
+        )
         for offset in range(0, len(sorted_files), 100):
             batch = sorted_files[offset : offset + 100]
             await self._run_git(
@@ -2210,10 +3093,21 @@ class GitManager:
 
         Runs 'git rm -r --cached .' followed by 'git add -A'
         to re-apply .gitignore rules to the index.
+
+        With SOPS enabled, a tracked plaintext secret refuses the call, since
+        a new ignore rule would untrack it silently. Other secrets are
+        encrypted and ignored before anything is staged.
+
+        Raises:
+            TrackedPlaintextSecretError: If a plaintext secret is tracked.
+            SecretsError: If SOPS fails or a plaintext secret would be staged.
         """
         await self.assert_repository_layout_safe()
+        await self._protect_sops_plaintext_secrets()
         await self._run_git("rm", "-r", "--cached", ".", check=False)
         await self._run_git("add", "-A")
+        if self._sops_manager is not None:
+            await self._assert_no_secrets_staged()
         _LOGGER.info("Re-applied .gitignore rules to tracked files")
 
     async def scan_for_secrets(self) -> list[dict[str, str]]:
@@ -2239,6 +3133,16 @@ class GitManager:
                     (".yaml", ".yml", ".json", ".conf", ".cfg", ".ini", ".txt", ".env")
                 )
             ]
+            if self._sops_manager is not None:
+                # SOPS sidecars and .sops.yaml hold only ciphertext and keys'
+                # public halves; their metadata would be false positives.
+                filepaths = [
+                    fp
+                    for fp in filepaths
+                    if not fp.endswith(
+                        (".enc.yaml", ".enc.yml", ".enc.json", ".sops.yaml", ".sops.yml")
+                    )
+                ]
 
             if filepaths:
                 findings = await asyncio.to_thread(

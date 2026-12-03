@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 import voluptuous as vol
@@ -19,6 +20,7 @@ from homeassistant.helpers.selector import (
     ConversationAgentSelector,
     TextSelector,
     TextSelectorConfig,
+    TextSelectorType,
 )
 from homeassistant.util import dt as dt_util
 
@@ -53,6 +55,11 @@ from .const import (
     CONF_RESTORE_TARGET,
     CONF_SCAN_INTERVAL,
     CONF_SIGNING_KEY_PATH,
+    CONF_SOPS_AGE_KEY,
+    CONF_SOPS_AGE_RECIPIENT,
+    CONF_SOPS_BINARY_PATH,
+    CONF_SOPS_ENABLED,
+    CONF_SOPS_SECRETS_FILES,
     CONF_SSH_KEY_PATH,
     DEFAULT_AUTO_GC,
     DEFAULT_AUTO_GC_INTERVAL_DAYS,
@@ -61,6 +68,7 @@ from .const import (
     DEFAULT_FETCH_INTERVAL,
     DEFAULT_REPO_PATH,
     DEFAULT_SCAN_INTERVAL,
+    DEFAULT_SOPS_SECRETS_FILES,
     DEFAULT_TOKEN_AUTH_USERNAME,
     DOMAIN,
     RESTORE_HISTORY_LIMIT,
@@ -78,6 +86,23 @@ from .git_manager import (
     RestorePreview,
     RestoreValidationError,
     StaleRestorePreviewError,
+)
+from .sops_manager import (
+    SidecarCheck,
+    SopsBinaryNotFoundError,
+    SopsConfigError,
+    SopsError,
+    SopsManager,
+    age_secret_to_recipient,
+    find_sops_binary,
+    generate_age_keypair,
+    validate_age_recipient,
+    validate_age_secret_key,
+)
+from .tracked_secrets import (
+    async_create_sops_manager,
+    create_tracked_secrets_issue_from_error,
+    format_tracked_paths,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -137,6 +162,49 @@ def _normalize_remote_settings(user_input: dict[str, Any]) -> dict[str, Any]:
         normalized.pop(CONF_AUTH_USERNAME, None)
 
     return normalized
+
+
+def _parse_secrets_files(raw: str) -> list[str] | None:
+    """Return the secret file patterns of the form, or None if one is unsafe.
+
+    Patterns are relative to the repository. An absolute pattern or one with
+    a ``..`` component could reach files outside of it.
+    """
+    patterns = [
+        line.strip()
+        for line in raw.splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    for pattern in patterns:
+        posix = PurePosixPath(pattern.replace("\\", "/"))
+        if (
+            posix.is_absolute()
+            or PureWindowsPath(pattern).drive
+            or ".." in posix.parts
+        ):
+            return None
+    return patterns or list(DEFAULT_SOPS_SECRETS_FILES)
+
+
+def _age_recipient_of(secret_key: str) -> str | None:
+    """Return the recipient of an age secret key, or None if it is invalid."""
+    try:
+        return age_secret_to_recipient(secret_key)
+    except SopsConfigError:
+        return None
+
+
+# Confirms that local secret files replace the encrypted copies on enabling
+_SOPS_REPLACE_ENCRYPTED = "sops_replace_encrypted"
+
+# What an entry that never stored a SOPS setting uses.
+_SOPS_DEFAULTS: dict[str, Any] = {
+    CONF_SOPS_ENABLED: False,
+    CONF_SOPS_AGE_KEY: "",
+    CONF_SOPS_AGE_RECIPIENT: "",
+    CONF_SOPS_SECRETS_FILES: list(DEFAULT_SOPS_SECRETS_FILES),
+    CONF_SOPS_BINARY_PATH: "",
+}
 
 
 class GitHaPpensConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -289,6 +357,16 @@ class GitHaPpensOptionsFlow(OptionsFlow):
         self._config_entry = config_entry
         self._restore_preview: RestorePreview | None = None
         self._restore_source_step = "restore_recent"
+        # Settings with a generated key, from the sops step until it is saved
+        self._generated_sops_data: dict[str, Any] | None = None
+        # Settings that replace encrypted copies, until that is confirmed
+        self._pending_sops_data: dict[str, Any] | None = None
+        # The submitted form, the entry's settings and the files to replace,
+        # as they were when the confirmation was asked
+        self._pending_sops_input: dict[str, Any] = {}
+        self._pending_sops_settings: dict[str, Any] = {}
+        self._pending_sops_check: SidecarCheck | None = None
+        self._sops_replaced_files = ""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -296,7 +374,7 @@ class GitHaPpensOptionsFlow(OptionsFlow):
         """Show menu with options categories."""
         return self.async_show_menu(
             step_id="init",
-            menu_options=["general", "gitignore", "restore", "signing"],
+            menu_options=["general", "gitignore", "restore", "signing", "sops"],
         )
 
     async def async_step_signing(
@@ -348,6 +426,497 @@ class GitHaPpensOptionsFlow(OptionsFlow):
             ),
             errors=errors,
         )
+
+    async def async_step_sops(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Manage SOPS encryption of secret files.
+
+        Settings live in entry.data, and a change reloads the entry, whose
+        Git manager then encrypts the secrets before every commit. Disabling
+        stores only the flag: the key stays, and no file is decrypted,
+        deleted or tracked.
+        """
+        # Only a submitted form holds the field.
+        if user_input is None or CONF_SOPS_ENABLED not in user_input:
+            return self._async_show_sops_form()
+
+        current = self._config_entry.data
+        if not user_input[CONF_SOPS_ENABLED]:
+            if not current.get(CONF_SOPS_ENABLED, False):
+                return self._async_finish_sops()
+            return self._async_save_sops({CONF_SOPS_ENABLED: False})
+
+        errors, values = await self._async_validate_sops(user_input)
+        if errors:
+            return self._async_show_sops_form(errors, user_input)
+
+        enabling = not current.get(CONF_SOPS_ENABLED, False)
+        stored_key = str(current.get(CONF_SOPS_AGE_KEY, "")).strip()
+        old_recipient = _age_recipient_of(stored_key)
+        key_changed = (
+            old_recipient is not None
+            and values[CONF_SOPS_AGE_RECIPIENT] != old_recipient
+        )
+        # A stored key that cannot decrypt the sidecars cannot rotate them; a
+        # key that decrypts all of them replaces it and revokes it.
+        new_key_check: SidecarCheck | None = None
+        if key_changed:
+            stored_key_check = await self._async_check_sidecars(values, stored_key)
+            if stored_key_check.undecryptable:
+                new_key_check = await self._async_check_sidecars(
+                    values, values[CONF_SOPS_AGE_KEY]
+                )
+                if new_key_check.undecryptable:
+                    new_key_check = None
+            # Only a running SOPS manager can re-encrypt the sidecars.
+            if enabling and new_key_check is None:
+                return self._async_show_sops_form(
+                    {CONF_SOPS_AGE_KEY: "sops_key_change_requires_enabled"},
+                    user_input,
+                )
+
+        if enabling:
+            return await self._async_enable_sops(values, user_input, new_key_check)
+        if key_changed and new_key_check is None:
+            return await self._async_rotate_sops_key(values, user_input)
+        return await self._async_store_sops(values, user_input)
+
+    async def _async_new_sops_manager(
+        self, values: dict[str, Any], secret_key: str
+    ) -> SopsManager:
+        """Return a manager for settings that are not stored yet."""
+        sops_manager = await async_create_sops_manager(
+            self.hass,
+            {
+                **self._config_entry.data,
+                **values,
+                CONF_SOPS_AGE_KEY: secret_key,
+                CONF_SOPS_AGE_RECIPIENT: "",
+            },
+        )
+        assert sops_manager is not None  # values enable SOPS
+        return sops_manager
+
+    async def _async_check_sidecars(
+        self, values: dict[str, Any], secret_key: str
+    ) -> SidecarCheck:
+        """Check the configured sidecars with a key; no file is written."""
+        sops_manager = await self._async_new_sops_manager(values, secret_key)
+        return await sops_manager.check_sidecars()
+
+    async def _async_enable_sops(
+        self,
+        values: dict[str, Any],
+        user_input: dict[str, Any],
+        check: SidecarCheck | None,
+    ) -> ConfigFlowResult:
+        """Enable SOPS unless that would replace sidecars unasked.
+
+        Sidecars in the repository, for example from another instance, need
+        the key they were encrypted for. A secret file that differs from its
+        sidecar replaces it on the next commit, so that is confirmed first.
+        """
+        if check is None:
+            check = await self._async_check_sidecars(
+                values, values[CONF_SOPS_AGE_KEY]
+            )
+        if not values[CONF_SOPS_AGE_KEY]:
+            if check.sidecars:
+                return self._async_show_sops_form(
+                    {"base": "sops_existing_sidecars_need_key"}, user_input
+                )
+            secret_key, recipient = generate_age_keypair()
+            self._generated_sops_data = {
+                **values,
+                CONF_SOPS_AGE_KEY: secret_key,
+                CONF_SOPS_AGE_RECIPIENT: recipient,
+            }
+            return self._async_show_sops_key_generated()
+        if check.undecryptable:
+            return self._async_show_sops_form(
+                {CONF_SOPS_AGE_KEY: "sops_key_cannot_decrypt"}, user_input
+            )
+        if check.differing:
+            self._pending_sops_settings = {
+                key: self._config_entry.data.get(key, default)
+                for key, default in _SOPS_DEFAULTS.items()
+            }
+            return self._async_ask_sops_replacement(values, user_input, check)
+        return await self._async_store_sops(values, user_input)
+
+    def _async_ask_sops_replacement(
+        self,
+        values: dict[str, Any],
+        user_input: dict[str, Any],
+        check: SidecarCheck,
+    ) -> ConfigFlowResult:
+        """Keep the settings until the differing files are confirmed."""
+        self._pending_sops_data = values
+        self._pending_sops_input = user_input
+        self._pending_sops_check = check
+        self._sops_replaced_files = format_tracked_paths(check.differing)
+        return self._async_show_sops_replace_secrets()
+
+    def _async_show_sops_replace_secrets(self) -> ConfigFlowResult:
+        """Ask whether local secret files replace their encrypted copies."""
+        return self.async_show_form(
+            step_id="sops_replace_secrets",
+            data_schema=vol.Schema(
+                {vol.Required(_SOPS_REPLACE_ENCRYPTED, default=False): bool}
+            ),
+            description_placeholders={"files": self._sops_replaced_files},
+        )
+
+    async def async_step_sops_replace_secrets(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Enable SOPS once the user confirmed the local secret files."""
+        if self._pending_sops_data is None:
+            return self._async_show_sops_form()
+        if user_input is None or _SOPS_REPLACE_ENCRYPTED not in user_input:
+            return self._async_show_sops_replace_secrets()
+        values, self._pending_sops_data = self._pending_sops_data, None
+        # A secret or sidecar may have changed while the step was open.
+        check = (
+            await self._async_check_sidecars(values, values[CONF_SOPS_AGE_KEY])
+            if user_input[_SOPS_REPLACE_ENCRYPTED]
+            else None
+        )
+        # Another flow may have changed the settings meanwhile.
+        if self._sops_changes(self._pending_sops_settings):
+            return self._async_show_sops_form({"base": "sops_settings_changed"})
+        if check is None:
+            return self.async_abort(
+                reason="sops_replace_not_confirmed",
+                description_placeholders={"files": self._sops_replaced_files},
+            )
+        if check.undecryptable:
+            return self._async_show_sops_form(
+                {CONF_SOPS_AGE_KEY: "sops_key_cannot_decrypt"},
+                self._pending_sops_input,
+            )
+        confirmed = self._pending_sops_check
+        if check.differing and (
+            check.differing != confirmed.differing
+            or check.differing_digests != confirmed.differing_digests
+        ):
+            return self._async_ask_sops_replacement(
+                values, self._pending_sops_input, check
+            )
+        # Before storing: the reload reads what was last in sync.
+        sops_manager = await self._async_new_sops_manager(
+            values, values[CONF_SOPS_AGE_KEY]
+        )
+        await sops_manager.prefer_plaintext(check.differing)
+        return await self._async_store_sops(values, self._pending_sops_input)
+
+    async def _async_validate_sops(
+        self, user_input: dict[str, Any]
+    ) -> tuple[dict[str, str], dict[str, Any]]:
+        """Check a form that enables SOPS; return field errors and settings.
+
+        An empty key field keeps the stored key. Without a stored key the
+        returned key is empty. The recipient
+        follows from the key; one the user entered must match it.
+        """
+        current = self._config_entry.data
+        errors: dict[str, str] = {}
+
+        secrets_files = _parse_secrets_files(
+            str(user_input.get(CONF_SOPS_SECRETS_FILES, ""))
+        )
+        if secrets_files is None:
+            errors[CONF_SOPS_SECRETS_FILES] = "sops_secrets_files_invalid"
+
+        binary_path = str(user_input.get(CONF_SOPS_BINARY_PATH, "")).strip()
+        # Without sops every commit would fail once encryption is on.
+        if (
+            binary_path
+            or not current.get(CONF_SOPS_ENABLED, False)
+            or binary_path != str(current.get(CONF_SOPS_BINARY_PATH, "")).strip()
+        ):
+            try:
+                await self.hass.async_add_executor_job(find_sops_binary, binary_path)
+            except SopsBinaryNotFoundError:
+                if binary_path:
+                    errors[CONF_SOPS_BINARY_PATH] = "sops_binary_path_invalid"
+                else:
+                    errors["base"] = "sops_binary_not_found"
+
+        stored_key = str(current.get(CONF_SOPS_AGE_KEY, "")).strip()
+        secret_key = str(user_input.get(CONF_SOPS_AGE_KEY, "")).strip() or stored_key
+        recipient = ""
+        if secret_key and not validate_age_secret_key(secret_key):
+            errors[CONF_SOPS_AGE_KEY] = "invalid_age_secret_key"
+        elif secret_key:
+            recipient = age_secret_to_recipient(secret_key)
+
+        # The form shows the stored recipient; left as it is, it follows the key.
+        entered_recipient = str(user_input.get(CONF_SOPS_AGE_RECIPIENT, "")).strip()
+        if entered_recipient and entered_recipient != str(
+            current.get(CONF_SOPS_AGE_RECIPIENT, "")
+        ).strip():
+            if not validate_age_recipient(entered_recipient):
+                errors[CONF_SOPS_AGE_RECIPIENT] = "invalid_age_recipient"
+            elif (
+                CONF_SOPS_AGE_KEY not in errors
+                and entered_recipient.lower() != recipient
+            ):
+                errors[CONF_SOPS_AGE_RECIPIENT] = "sops_recipient_mismatch"
+
+        return errors, {
+            CONF_SOPS_ENABLED: True,
+            CONF_SOPS_AGE_KEY: secret_key,
+            CONF_SOPS_AGE_RECIPIENT: recipient,
+            CONF_SOPS_SECRETS_FILES: secrets_files,
+            CONF_SOPS_BINARY_PATH: binary_path,
+        }
+
+    def _async_show_sops_form(
+        self,
+        errors: dict[str, str] | None = None,
+        user_input: dict[str, Any] | None = None,
+    ) -> ConfigFlowResult:
+        """Show the SOPS settings; the age key field always starts empty."""
+        current = self._config_entry.data
+        values = user_input or {}
+
+        def _suggested(key: str, stored: str) -> dict[str, str]:
+            return {"suggested_value": values.get(key, stored)}
+
+        stored_files = current.get(CONF_SOPS_SECRETS_FILES, DEFAULT_SOPS_SECRETS_FILES)
+        return self.async_show_form(
+            step_id="sops",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_SOPS_ENABLED,
+                        default=values.get(
+                            CONF_SOPS_ENABLED, current.get(CONF_SOPS_ENABLED, False)
+                        ),
+                    ): bool,
+                    vol.Optional(CONF_SOPS_AGE_KEY): TextSelector(
+                        TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                    ),
+                    vol.Optional(
+                        CONF_SOPS_AGE_RECIPIENT,
+                        description=_suggested(
+                            CONF_SOPS_AGE_RECIPIENT,
+                            current.get(CONF_SOPS_AGE_RECIPIENT, ""),
+                        ),
+                    ): str,
+                    vol.Optional(
+                        CONF_SOPS_SECRETS_FILES,
+                        description=_suggested(
+                            CONF_SOPS_SECRETS_FILES, "\n".join(stored_files)
+                        ),
+                    ): TextSelector(TextSelectorConfig(multiline=True)),
+                    vol.Optional(
+                        CONF_SOPS_BINARY_PATH,
+                        description=_suggested(
+                            CONF_SOPS_BINARY_PATH,
+                            current.get(CONF_SOPS_BINARY_PATH, ""),
+                        ),
+                    ): str,
+                }
+            ),
+            errors=errors or {},
+        )
+
+    def _async_show_sops_key_generated(self) -> ConfigFlowResult:
+        """Show the generated key pair.
+
+        The key appears on this step only, while it is open: reloading the
+        page fetches the step, and so the key, again. Once the step is
+        submitted, the flow no longer holds the key.
+        """
+        data = self._generated_sops_data or {}
+        return self.async_show_form(
+            step_id="sops_key_generated",
+            data_schema=vol.Schema({}),
+            description_placeholders={
+                "secret_key": data.get(CONF_SOPS_AGE_KEY, ""),
+                "recipient": data.get(CONF_SOPS_AGE_RECIPIENT, ""),
+            },
+        )
+
+    async def async_step_sops_key_generated(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Enable SOPS with the generated key pair once it was shown."""
+        if self._generated_sops_data is None:
+            return self._async_show_sops_form()
+        if user_input is None:
+            return self._async_show_sops_key_generated()
+        values, self._generated_sops_data = self._generated_sops_data, None
+        # Another flow may have stored a key while this one showed its key.
+        if str(self._config_entry.data.get(CONF_SOPS_AGE_KEY, "")).strip():
+            return self._async_show_sops_form({"base": "sops_key_already_stored"})
+        return self._async_save_sops(values)
+
+    def _sops_changes(self, values: dict[str, Any]) -> dict[str, Any]:
+        """Return the settings that differ from what the entry uses now."""
+
+        def _comparable(value: Any) -> Any:
+            return list(value) if isinstance(value, (list, tuple)) else value
+
+        current = self._config_entry.data
+        return {
+            key: value
+            for key, value in values.items()
+            if _comparable(current.get(key, _SOPS_DEFAULTS[key])) != _comparable(value)
+        }
+
+    async def _async_store_sops(
+        self, values: dict[str, Any], user_input: dict[str, Any]
+    ) -> ConfigFlowResult:
+        """Save settings, first revoking a stored key they replace.
+
+        Only a stored key that cannot decrypt every sidecar gets here with
+        another key; a usable one is rotated instead. With SOPS running this
+        holds the Git lock until the new key is stored.
+        """
+        stored_key = str(self._config_entry.data.get(CONF_SOPS_AGE_KEY, "")).strip()
+        stored_recipient = _age_recipient_of(stored_key)
+        if stored_recipient in (None, values.get(CONF_SOPS_AGE_RECIPIENT)):
+            return self._async_save_sops(values)
+
+        coordinator = self._sops_coordinator()
+        if coordinator is None:
+            sops_manager = await self._async_new_sops_manager(values, stored_key)
+            lock = contextlib.nullcontext()
+        else:
+            # The revocation uses the patterns and binary of the running manager.
+            if self._sops_changes(values).keys() & {
+                CONF_SOPS_SECRETS_FILES,
+                CONF_SOPS_BINARY_PATH,
+            }:
+                return self._async_show_sops_form(
+                    {"base": "sops_rotation_with_other_changes"}, user_input
+                )
+            sops_manager = coordinator.git_manager.sops_manager
+            lock = coordinator.git_lock
+
+        async with lock:
+            try:
+                await sops_manager.replace_unusable_key(
+                    values[CONF_SOPS_AGE_KEY], values[CONF_SOPS_AGE_RECIPIENT]
+                )
+            except SopsError as err:
+                _LOGGER.error("Could not change the age key, nothing was changed: %s", err)
+                return self._async_show_sops_form(
+                    {"base": "sops_rotation_failed"}, user_input
+                )
+            return self._async_save_sops(values)
+
+    def _async_save_sops(self, values: dict[str, Any]) -> ConfigFlowResult:
+        """Store changed settings; the update listener then reloads the entry."""
+        changes = self._sops_changes(values)
+        if changes:
+            self.hass.config_entries.async_update_entry(
+                self._config_entry, data={**self._config_entry.data, **changes}
+            )
+        return self._async_finish_sops()
+
+    def _async_finish_sops(self) -> ConfigFlowResult:
+        """Close the flow without changing the options.
+
+        The settings live in entry.data. Unchanged options keep the key out of
+        them, and an unchanged form does not reload the entry.
+        """
+        return self.async_create_entry(
+            title="", data=dict(self._config_entry.options)
+        )
+
+    def _sops_coordinator(self) -> GitHaPpensCoordinator | None:
+        """Return the loaded coordinator if its Git manager uses SOPS."""
+        runtime = self.hass.data.get(DOMAIN, {}).get(self._config_entry.entry_id)
+        coordinator = runtime.get("coordinator") if isinstance(runtime, dict) else None
+        if coordinator is None or coordinator.git_manager.sops_manager is None:
+            return None
+        return coordinator
+
+    async def _async_rotate_sops_key(
+        self, values: dict[str, Any], user_input: dict[str, Any]
+    ) -> ConfigFlowResult:
+        """Re-encrypt the sidecars for a new key, store the key, commit them.
+
+        Runs under the Git lock, so no commit or pull runs in between; the
+        reload the stored key triggers waits for the lock as well. A failed
+        rotation is undone by the manager and stores nothing. The key is
+        stored right after the rotation, with nothing awaited in between, so
+        a cancelled request cannot leave the files on a key that was not
+        stored. A failed store rotates them back to the stored key; a failed
+        or cancelled commit leaves the rotated files to the next commit.
+        """
+        # The rotation uses the patterns and binary of the running manager.
+        if self._sops_changes(values).keys() & {
+            CONF_SOPS_SECRETS_FILES,
+            CONF_SOPS_BINARY_PATH,
+        }:
+            return self._async_show_sops_form(
+                {"base": "sops_rotation_with_other_changes"}, user_input
+            )
+        coordinator = self._sops_coordinator()
+        if coordinator is None:
+            return self._async_show_sops_form({"base": "sops_not_loaded"}, user_input)
+        git_manager = coordinator.git_manager
+        sops_manager = git_manager.sops_manager
+        stored_key = str(self._config_entry.data[CONF_SOPS_AGE_KEY]).strip()
+
+        async with coordinator.git_lock:
+            try:
+                await sops_manager.rotate_recipient(
+                    values[CONF_SOPS_AGE_KEY], values[CONF_SOPS_AGE_RECIPIENT]
+                )
+            except SopsError as err:
+                _LOGGER.error("Could not change the age key, nothing was changed: %s", err)
+                return self._async_show_sops_form(
+                    {"base": "sops_rotation_failed"}, user_input
+                )
+
+            try:
+                self.hass.config_entries.async_update_entry(
+                    self._config_entry,
+                    data={**self._config_entry.data, **self._sops_changes(values)},
+                )
+            except Exception as err:  # noqa: BLE001 - any failure must undo the rotation
+                # The error may quote the entry data, so only its type is logged.
+                _LOGGER.error(
+                    "Could not store the new age key (%s); re-encrypting the "
+                    "secrets for the stored key",
+                    type(err).__name__,
+                )
+                try:
+                    await sops_manager.rotate_recipient(
+                        stored_key, age_secret_to_recipient(stored_key)
+                    )
+                except SopsError as undo_err:
+                    _LOGGER.error(
+                        "Could not re-encrypt the secrets for the stored age "
+                        "key: %s",
+                        undo_err,
+                    )
+                return self._async_show_sops_form(
+                    {"base": "sops_rotation_failed"}, user_input
+                )
+
+            try:
+                await git_manager.commit_protected_secrets(
+                    "Auto: re-encrypt secrets for a new age key"
+                )
+            except GitError as err:
+                if not create_tracked_secrets_issue_from_error(
+                    self.hass, self._config_entry.entry_id, err
+                ):
+                    _LOGGER.warning(
+                        "The age key was changed, but the re-encrypted secrets "
+                        "could not be committed. The next commit includes "
+                        "them: %s",
+                        err,
+                    )
+        return self._async_finish_sops()
 
     async def async_step_restore(
         self, user_input: dict[str, Any] | None = None
@@ -485,7 +1054,10 @@ class GitHaPpensOptionsFlow(OptionsFlow):
             return await self._async_show_restore_source_error(
                 "dirty_working_tree"
             )
-        except InvalidRestoreTargetError:
+        except InvalidRestoreTargetError as err:
+            # The form cannot name the plaintext secrets that refused it.
+            if manager.sops_enabled:
+                _LOGGER.warning("Restore target refused: %s", err)
             return await self._async_show_restore_source_error(
                 "invalid_restore_target"
             )
@@ -614,7 +1186,10 @@ class GitHaPpensOptionsFlow(OptionsFlow):
             return await self._async_show_restore_source_error(
                 "stale_restore_preview"
             )
-        except InvalidRestoreTargetError:
+        except InvalidRestoreTargetError as err:
+            # The form cannot name the plaintext secrets that refused it.
+            if coordinator.git_manager.sops_enabled:
+                _LOGGER.warning("Restore target refused: %s", err)
             return await self._async_show_restore_source_error(
                 "invalid_restore_target"
             )

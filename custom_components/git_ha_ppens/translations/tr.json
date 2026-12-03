@@ -82,7 +82,8 @@
           "general": "Genel ayarlar",
           "gitignore": ".gitignore düzenle",
           "restore": "Yapılandırmayı geri yükle",
-          "signing": "Commit imzalama"
+          "signing": "Commit imzalama",
+          "sops": "Gizli bilgi şifreleme (SOPS)"
         }
       },
       "restore": {"title": "Yapılandırmayı geri yükle", "menu_options": {"restore_recent": "Yakın tarihli bir commit seç", "restore_sha": "Eski bir commit SHA'sı gir"}},
@@ -167,6 +168,34 @@
           "commit_signing": "Home Assistant ana makinesinde Git 2.34 veya daha yenisi ve ssh-keygen gerektirir.",
           "signing_key_path": "Özel anahtarın mutlak yolu. Depo içindeki bir anahtar .gitignore ile hariç tutulmalıdır."
         }
+      },
+      "sops": {
+        "title": "Gizli bilgi şifreleme (SOPS)",
+        "description": "Gizli bilgi dosyalarını commit edilmeden önce SOPS ve age ile şifreler. Git bu durumda her dosyanın yanında yalnızca şifreli bir kopya saklar (örneğin `secrets.enc.yaml`) ve düz metin dosyası .gitignore ile hariç tutulur. Şifreleme varsayılan olarak kapalıdır; burada açmadığınız sürece hiçbir şey değişmez.\n\n- Kayıtlı anahtarı korumak için age anahtarını boş bırakın. Henüz kayıtlı bir anahtar yoksa yeni bir anahtar çifti oluşturulur ve bir kez gösterilir.\n- Farklı bir anahtar girmek, şifreli dosyaları bu anahtar için yeniden şifreler ve commit eder. Önceki commit'ler yalnızca eski anahtarla okunabilir kalır; bu nedenle o geçmişe ihtiyacınız olduğu sürece eski anahtarı saklayın.\n- Şifrelemeyi kapatmak anahtarı korur ve hiçbir dosyayı değiştirmez.\n\n`sops` programının Home Assistant ana makinesinde kurulu olması gerekir.",
+        "data": {
+          "sops_enabled": "Gizli bilgileri SOPS ile şifrele",
+          "sops_age_key": "age gizli anahtarı",
+          "sops_age_recipient": "age alıcısı (açık anahtar)",
+          "sops_secrets_files": "Gizli bilgi dosyaları",
+          "sops_binary_path": "sops programının yolu"
+        },
+        "data_description": {
+          "sops_age_key": "AGE-SECRET-KEY-1 ile başlar. Kayıtlı anahtar burada asla gösterilmez; korumak için alanı boş bırakın.",
+          "sops_age_recipient": "age1 ile başlar. Anahtardan türetilmesi için değiştirmeden bırakın.",
+          "sops_secrets_files": "Her satıra depoya göreli bir yol veya glob deseni, örneğin `secrets.yaml` ya da `esphome/secrets.yaml`. Varsayılanlar için boş bırakın.",
+          "sops_binary_path": "sops yürütülebilir dosyasının mutlak yolu. PATH içindeki sops'u kullanmak için boş bırakın."
+        }
+      },
+      "sops_key_generated": {
+        "title": "Yeni age anahtarınızı yedekleyin",
+        "description": "Yeni bir age anahtar çifti oluşturuldu. **Gizli anahtar yalnızca bu seferlik gösterilir.** Devam etmeden önce bir parola yöneticisine veya başka güvenli bir yere kaydedin. Bu anahtar olmadan deponuzdaki şifreli gizli bilgilerin şifresi çözülemez, örneğin Home Assistant'ı yeniden kurduktan sonra.\n\nGizli anahtar:\n\n`{secret_key}`\n\nAlıcı (açık anahtar):\n\n`{recipient}`\n\nŞifrelemeyi bu anahtarla açmak için gönderin."
+      },
+      "sops_replace_secrets": {
+        "title": "Şifrelenmiş gizli bilgiler değiştirilsin mi?",
+        "description": "Bu gizli bilgi dosyaları depodaki şifrelenmiş kopyalarından farklı: `{files}`.\n\nŞifreleme açıldığında, sonraki commit şifrelenmiş kopyaları bu yerel dosyalarla değiştirir. Şifrelenmiş kopyalar güncelse, örneğin Home Assistant'ı yeniden kurduktan sonra, kutuyu işaretlemeyin ve bu dosyaları deponun dışına taşıyın. Ardından şifrelemeyi yeniden açın ve onları depodan geri yüklemek için `git_ha_ppens.decrypt_secrets` çağırın.",
+        "data": {
+          "sops_replace_encrypted": "Yerel dosyalar güncel ve şifrelenmiş kopyaların yerini alır"
+        }
       }
     },
     "error": {
@@ -188,12 +217,27 @@
       "signing_key_not_found": "İmzalama anahtarı bulunamadı veya okunamıyor. Okunabilir bir özel anahtar dosyasının mutlak yolunu girin.",
       "signing_not_supported": "SSH ile commit imzalama, Home Assistant ana makinesinde Git 2.34 veya daha yenisi ve ssh-keygen gerektirir.",
       "signing_key_not_ignored": "İmzalama anahtarı deponun içinde ve commit'lenebilir. Onu .gitignore ile hariç tutun (örneğin `.ssh/`) ve izlenmediğinden emin olun.",
-      "signing_test_failed": "Bu anahtarla yapılan test imzası başarısız oldu. Parolası olmayan özel bir SSH anahtarı kullanın ve dosya izinlerini kontrol edin."
+      "signing_test_failed": "Bu anahtarla yapılan test imzası başarısız oldu. Parolası olmayan özel bir SSH anahtarı kullanın ve dosya izinlerini kontrol edin.",
+      "invalid_age_secret_key": "Geçersiz age gizli anahtarı. AGE-SECRET-KEY-1 ile başlamalı ve geçerli bir sağlama toplamına sahip olmalıdır.",
+      "invalid_age_recipient": "Geçersiz age alıcısı. age1 ile başlamalı ve geçerli bir sağlama toplamına sahip olmalıdır.",
+      "sops_recipient_mismatch": "Bu alıcı age anahtarına ait değil. Anahtardan türetilmesi için alanı temizleyin.",
+      "sops_secrets_files_invalid": "Depoya göreli yollar kullanın: mutlak yol ve '..' olmamalı.",
+      "sops_binary_path_invalid": "Bu yolda yürütülebilir bir dosya yok.",
+      "sops_key_change_requires_enabled": "age anahtarını değiştirmek için önce şifrelemeyi kayıtlı anahtarla yeniden açın (anahtar alanını boş bırakın), ardından yeni anahtarı girin.",
+      "sops_not_loaded": "Entegrasyon yüklü değil. age anahtarını değiştirmeden önce yeniden yükleyin.",
+      "sops_rotation_failed": "age anahtarı değiştirilemedi; kayıtlı anahtar kullanılmaya devam ediyor. Günlükleri kontrol edin.",
+      "sops_key_already_stored": "Bu arada bir age anahtarı kaydedildi; bu nedenle oluşturulan anahtar atıldı ve hiçbir şey değiştirilmedi. Ayarları gözden geçirip yeniden kaydedin.",
+      "sops_rotation_with_other_changes": "age anahtarını tek başına değiştirin. Gizli bilgi dosyalarındaki veya sops yolundaki değişiklikleri anahtar değişikliğinden önce ya da sonra kaydedin.",
+      "sops_binary_not_found": "sops programı PATH içinde bulunamadı. sops'u Home Assistant ana bilgisayarına kurun veya sops programının yolunu girin.",
+      "sops_existing_sidecars_need_key": "Depo zaten şifrelenmiş gizli bilgi dosyaları içeriyor. Bunların şifrelendiği age gizli anahtarını girin; yeni bir anahtar bunları çözemez.",
+      "sops_key_cannot_decrypt": "Bu age anahtarı depodaki şifrelenmiş gizli bilgi dosyalarını çözemiyor. Bunların şifrelendiği anahtarı girin.",
+      "sops_settings_changed": "SOPS ayarları bu arada değiştirildi, bu yüzden hiçbir şey kaydedilmedi. Ayarları gözden geçirip yeniden kaydedin."
     },
     "abort": {
       "restore_preview_missing": "Önizlemenin süresi doldu. Geri yüklemeyi yeniden başlatın.",
       "restore_success": "Yapılandırma `{target_hash}` kaynağından yeni `{restore_hash}` commitinde geri yüklendi.",
-      "restore_success_push_failed": "Yapılandırma `{target_hash}` kaynağından yerel `{restore_hash}` commitinde geri yüklendi, ancak push başarısız oldu. Yeniden denemek için Push düğmesini kullanın."
+      "restore_success_push_failed": "Yapılandırma `{target_hash}` kaynağından yerel `{restore_hash}` commitinde geri yüklendi, ancak push başarısız oldu. Yeniden denemek için Push düğmesini kullanın.",
+      "sops_replace_not_confirmed": "Şifreleme kapalı kalıyor ve hiçbir şey değiştirilmedi. `{files}` dosyalarını depodan geri yüklemek için bu dosyaları deponun dışına taşıyın, şifrelemeyi yeniden açın ve `git_ha_ppens.decrypt_secrets` çağırın."
     }
   },
   "entity": {
@@ -233,11 +277,22 @@
       },
       "garbage_size": {
         "name": "Git çöp boyutu"
+      },
+      "sops_status": {
+        "name": "SOPS durumu",
+        "state": {
+          "ready": "Hazır",
+          "sops_not_found": "sops bulunamadı",
+          "key_missing": "age anahtarı eksik"
+        }
       }
     },
     "binary_sensor": {
       "dirty": {
         "name": "Commit'lenmemiş Değişiklikler"
+      },
+      "sops_ready": {
+        "name": "SOPS hazır"
       }
     },
     "button": {
@@ -365,6 +420,29 @@
     "commit_signing_failed": {
       "title": "Commit'ler imzalanamıyor",
       "description": "Commit imzalama açık, ancak bir commit imzalanamadı. İmzalama açıkken git-ha-ppens asla imzasız commit oluşturmaz; bu nedenle yapılandırma değişiklikleri sorun giderilene kadar commit'lenmeden çalışma dizininde kalır.\n\nHata: `{error}`\n\n1. İmzalama anahtarının yapılandırılan yolda bulunduğunu, Home Assistant tarafından okunabildiğini ve parolası olmadığını kontrol edin.\n2. Anahtarı **Ayarlar → Cihazlar ve hizmetler → git-ha-ppens → Yapılandır → Commit imzalama** altında düzeltin veya imzalamayı orada kapatın.\n3. Bu onarım, bir sonraki başarıyla imzalanmış commit'ten sonra kaybolacaktır."
+    },
+    "tracked_plaintext_secret": {
+      "title": "Düz metin gizli bilgiler Git tarafından izleniyor",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Düz metin gizli bilgileri izlemeyi bırak",
+            "description": "SOPS şifrelemesi açık, ancak Git bu gizli bilgi dosyalarını hâlâ düz metin olarak izliyor: `{paths}`. Bu dosyalar izlendiği sürece hiçbir şey commit'lenmez veya pull edilmez.\n\nBu onarımı göndermek dosyaları Git dizininden kaldırır ve bekleyen tüm değişiklikleri şifrelenmiş kopyalarıyla birlikte commit'ler.\n\n- Dosyalar bu makinede kalır.\n- Bu deponun diğer klonları, SOPS açıkken git-ha-ppens'in bu sürümünü çalıştırmadıkları sürece bu dosyaları bir sonraki pull işleminde siler. Önce oradaki dosyaları yedekleyin.\n- Eski değerler Git geçmişinde kalır. Bu gizli bilgileri (parolalar, token'lar, anahtarlar) kullanıldıkları her yerde değiştirin.",
+            "data": {
+              "confirm_untrack_secrets": "Eski değerlerin Git geçmişinde kaldığını ve diğer klonların bu dosyaları silebileceğini anlıyorum"
+            }
+          }
+        },
+        "error": {
+          "confirm_required": "Devam etmeden önce sonuçları onaylayın.",
+          "untrack_failed": "Dosyaların izlenmesi bırakılamadı veya commit başarısız oldu. Home Assistant günlüklerini inceleyin ve tekrar deneyin."
+        },
+        "abort": {
+          "integration_not_loaded": "git-ha-ppens bu girdi için yüklü değil. Entegrasyonu yeniden yükleyin ve tekrar deneyin.",
+          "sops_disabled": "SOPS şifrelemesi bu girdi için artık açık değil.",
+          "no_tracked_secrets": "Artık hiçbir düz metin gizli bilgi dosyası izlenmiyor."
+        }
+      }
     }
   },
   "services": {
@@ -375,6 +453,26 @@
     "gc": {
       "name": "Çöp toplama",
       "description": "İki haftadan eski artık geçici Git dosyalarını kaldırır ve depoyu optimize eder. Geçmiş asla yeniden yazılmaz."
+    },
+    "encrypt_secrets": {
+      "name": "Gizli bilgileri şifrele",
+      "description": "Yapılandırılmış gizli bilgi dosyalarını SOPS ile şifreli kopyalarına şifreler. Hiçbir şey hazırlanmaz veya commit edilmez. Yalnızca SOPS etkinken kullanılabilir.",
+      "fields": {
+        "files": {
+          "name": "Dosyalar",
+          "description": "Şifrelenecek gizli bilgi dosyaları, depoya göre. Yapılandırılmış gizli bilgi dosyalarıyla eşleşmelidir. Boş bırakılırsa tüm yapılandırılmış gizli bilgi dosyaları şifrelenir."
+        }
+      }
+    },
+    "decrypt_secrets": {
+      "name": "Gizli bilgilerin şifresini çöz",
+      "description": "Yapılandırılmış gizli bilgi dosyalarını SOPS ile şifreli kopyalarından geri yükler. Henüz şifrelenmemiş değişiklikler içeren bir gizli bilgi dosyasının üzerine yazmayı reddeder. Yalnızca SOPS etkinken kullanılabilir.",
+      "fields": {
+        "files": {
+          "name": "Dosyalar",
+          "description": "Geri yüklenecek gizli bilgi dosyaları, depoya göre. Yapılandırılmış gizli bilgi dosyalarıyla eşleşmeli ve şifreli bir kopyası olmalıdır. Boş bırakılırsa şifreli kopyası olan tüm yapılandırılmış gizli bilgi dosyaları geri yüklenir."
+        }
+      }
     }
   }
 }

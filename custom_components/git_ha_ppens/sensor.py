@@ -13,12 +13,19 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EntityCategory, UnitOfInformation
+from homeassistant.const import EntityCategory, Platform, UnitOfInformation
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .const import (
+    DOMAIN,
+    SENSOR_SOPS_STATUS,
+    SOPS_STATUS_KEY_MISSING,
+    SOPS_STATUS_READY,
+    SOPS_STATUS_SOPS_NOT_FOUND,
+)
 from .coordinator import GitHaPpensCoordinator
 from .git_manager import GitStatus
 
@@ -150,6 +157,21 @@ SENSOR_DESCRIPTIONS: tuple[GitHaPpensSensorDescription, ...] = (
     ),
 )
 
+# Added only for entries with SOPS enabled.
+SOPS_STATUS_DESCRIPTION = GitHaPpensSensorDescription(
+    key=SENSOR_SOPS_STATUS,
+    translation_key=SENSOR_SOPS_STATUS,
+    icon="mdi:shield-key-outline",
+    device_class=SensorDeviceClass.ENUM,
+    options=[
+        SOPS_STATUS_READY,
+        SOPS_STATUS_SOPS_NOT_FOUND,
+        SOPS_STATUS_KEY_MISSING,
+    ],
+    entity_category=EntityCategory.DIAGNOSTIC,
+    coordinator_value_fn=lambda c: c.sops_status,
+)
+
 
 def _repo_size_attributes(coordinator: GitHaPpensCoordinator) -> dict:
     """Return object and pack details for the repository size sensor."""
@@ -209,10 +231,26 @@ async def async_setup_entry(
         "sensor"
     ]
 
+    descriptions = SENSOR_DESCRIPTIONS
+    if coordinator.git_manager.sops_enabled:
+        descriptions += (SOPS_STATUS_DESCRIPTION,)
+    else:
+        _remove_sops_status_entity(hass, entry)
+
     async_add_entities(
         GitHaPpensSensor(coordinator, description, entry, entity_ids[description.key])
-        for description in SENSOR_DESCRIPTIONS
+        for description in descriptions
     )
+
+
+def _remove_sops_status_entity(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove the SOPS status sensor left from when SOPS was enabled."""
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id(
+        Platform.SENSOR, DOMAIN, f"{entry.entry_id}_{SENSOR_SOPS_STATUS}"
+    )
+    if entity_id is not None:
+        registry.async_remove(entity_id)
 
 
 class GitHaPpensSensor(

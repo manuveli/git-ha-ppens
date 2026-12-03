@@ -82,7 +82,8 @@
           "general": "Configuración general",
           "gitignore": "Editar .gitignore",
           "restore": "Restaurar configuración",
-          "signing": "Firma de commits"
+          "signing": "Firma de commits",
+          "sops": "Cifrado de secretos (SOPS)"
         }
       },
       "restore": {
@@ -170,6 +171,34 @@
           "commit_signing": "Requiere Git 2.34 o posterior y ssh-keygen en el host de Home Assistant.",
           "signing_key_path": "Ruta absoluta a la clave privada. Una clave dentro del repositorio debe estar excluida en .gitignore."
         }
+      },
+      "sops": {
+        "title": "Cifrado de secretos (SOPS)",
+        "description": "Cifra los archivos de secretos con SOPS y age antes de que se hagan commit. Git guarda entonces solo una copia cifrada junto a cada archivo (por ejemplo `secrets.enc.yaml`), y el archivo en texto plano queda excluido por .gitignore. El cifrado está desactivado por defecto; no cambia nada a menos que lo actives aquí.\n\n- Deja vacía la clave age para conservar la clave guardada. Si aún no hay ninguna guardada, se genera un nuevo par de claves y se muestra una sola vez.\n- Si introduces otra clave, los archivos cifrados se vuelven a cifrar para ella y se hace commit de ellos. Los commits anteriores solo se pueden leer con la clave antigua, así que guárdala mientras necesites ese historial.\n- Desactivar el cifrado conserva la clave y no cambia ningún archivo.\n\nEl programa `sops` debe estar instalado en el host de Home Assistant.",
+        "data": {
+          "sops_enabled": "Cifrar secretos con SOPS",
+          "sops_age_key": "Clave secreta age",
+          "sops_age_recipient": "Destinatario age (clave pública)",
+          "sops_secrets_files": "Archivos de secretos",
+          "sops_binary_path": "Ruta del programa sops"
+        },
+        "data_description": {
+          "sops_age_key": "Empieza por AGE-SECRET-KEY-1. La clave guardada nunca se muestra aquí; deja el campo vacío para conservarla.",
+          "sops_age_recipient": "Empieza por age1. Déjalo sin cambios para derivarlo de la clave.",
+          "sops_secrets_files": "Una ruta o patrón glob relativo al repositorio por línea, por ejemplo `secrets.yaml` o `esphome/secrets.yaml`. Déjalo vacío para usar los valores predeterminados.",
+          "sops_binary_path": "Ruta absoluta al ejecutable sops. Déjala vacía para usar sops del PATH."
+        }
+      },
+      "sops_key_generated": {
+        "title": "Guarda una copia de tu nueva clave age",
+        "description": "Se ha generado un nuevo par de claves age. **Esta es la única vez que se muestra la clave secreta.** Guárdala en un gestor de contraseñas u otro lugar seguro antes de continuar. Sin ella, los secretos cifrados de tu repositorio no se pueden descifrar, por ejemplo después de volver a instalar Home Assistant.\n\nClave secreta:\n\n`{secret_key}`\n\nDestinatario (clave pública):\n\n`{recipient}`\n\nEnvía el formulario para activar el cifrado con esta clave."
+      },
+      "sops_replace_secrets": {
+        "title": "¿Reemplazar los secretos cifrados?",
+        "description": "Estos archivos de secretos difieren de sus copias cifradas en el repositorio: `{files}`.\n\nEn cuanto el cifrado esté activado, el siguiente commit reemplaza las copias cifradas por estos archivos locales. Si las copias cifradas están al día, por ejemplo tras instalar Home Assistant de nuevo, deja la casilla sin marcar y mueve estos archivos fuera del repositorio. Después activa de nuevo el cifrado y llama a `git_ha_ppens.decrypt_secrets` para restaurarlos desde el repositorio.",
+        "data": {
+          "sops_replace_encrypted": "Los archivos locales están al día y reemplazan las copias cifradas"
+        }
       }
     },
     "error": {
@@ -191,12 +220,27 @@
       "signing_key_not_found": "No se encontró la clave de firma o no se puede leer. Introduce la ruta absoluta a un archivo de clave privada legible.",
       "signing_not_supported": "La firma de commits con SSH requiere Git 2.34 o posterior y ssh-keygen en el host de Home Assistant.",
       "signing_key_not_ignored": "La clave de firma está dentro del repositorio y podría incluirse en un commit. Exclúyela en .gitignore (por ejemplo `.ssh/`) y asegúrate de que no esté rastreada.",
-      "signing_test_failed": "Falló una firma de prueba con esta clave. Usa una clave SSH privada sin frase de contraseña y comprueba sus permisos de archivo."
+      "signing_test_failed": "Falló una firma de prueba con esta clave. Usa una clave SSH privada sin frase de contraseña y comprueba sus permisos de archivo.",
+      "invalid_age_secret_key": "Clave secreta age no válida. Debe empezar por AGE-SECRET-KEY-1 y tener una suma de comprobación válida.",
+      "invalid_age_recipient": "Destinatario age no válido. Debe empezar por age1 y tener una suma de comprobación válida.",
+      "sops_recipient_mismatch": "Este destinatario no pertenece a la clave age. Vacía el campo para derivarlo de la clave.",
+      "sops_secrets_files_invalid": "Usa rutas relativas al repositorio: sin rutas absolutas y sin '..'.",
+      "sops_binary_path_invalid": "No existe ningún archivo ejecutable en esta ruta.",
+      "sops_key_change_requires_enabled": "Para cambiar la clave age, primero vuelve a activar el cifrado con la clave guardada (deja vacío el campo de la clave) y después introduce la nueva clave.",
+      "sops_not_loaded": "La integración no está cargada. Recárgala antes de cambiar la clave age.",
+      "sops_rotation_failed": "No se pudo cambiar la clave age; se sigue usando la clave guardada. Revisa los registros.",
+      "sops_key_already_stored": "Mientras tanto se guardó una clave age, así que la clave generada se descartó y no se cambió nada. Revisa la configuración y vuelve a guardar.",
+      "sops_rotation_with_other_changes": "Cambia la clave age por separado. Guarda los cambios en los archivos de secretos o en la ruta de sops antes o después de cambiar la clave.",
+      "sops_binary_not_found": "No se encontró el programa sops en el PATH. Instala sops en el host de Home Assistant o introduce la ruta al programa sops.",
+      "sops_existing_sidecars_need_key": "El repositorio ya contiene archivos de secretos cifrados. Introduce la clave secreta age para la que se cifraron; una clave nueva no puede descifrarlos.",
+      "sops_key_cannot_decrypt": "Esta clave age no puede descifrar los archivos de secretos cifrados del repositorio. Introduce la clave para la que se cifraron.",
+      "sops_settings_changed": "La configuración de SOPS se cambió mientras tanto, así que no se guardó nada. Revisa la configuración y guarda de nuevo."
     },
     "abort": {
       "restore_preview_missing": "La vista previa caducó. Inicia de nuevo el proceso.",
       "restore_success": "Configuración restaurada desde `{target_hash}` en el nuevo commit `{restore_hash}`.",
-      "restore_success_push_failed": "Configuración restaurada desde `{target_hash}` en el commit local `{restore_hash}`, pero el push falló. Usa el botón Push para reintentarlo."
+      "restore_success_push_failed": "Configuración restaurada desde `{target_hash}` en el commit local `{restore_hash}`, pero el push falló. Usa el botón Push para reintentarlo.",
+      "sops_replace_not_confirmed": "El cifrado sigue desactivado y no se cambió nada. Para restaurar `{files}` desde el repositorio, mueve estos archivos fuera del repositorio, activa de nuevo el cifrado y llama a `git_ha_ppens.decrypt_secrets`."
     }
   },
   "entity": {
@@ -236,11 +280,22 @@
       },
       "garbage_size": {
         "name": "Tamaño de la basura de Git"
+      },
+      "sops_status": {
+        "name": "Estado de SOPS",
+        "state": {
+          "ready": "Listo",
+          "sops_not_found": "sops no encontrado",
+          "key_missing": "Falta la clave age"
+        }
       }
     },
     "binary_sensor": {
       "dirty": {
         "name": "Cambios No Committeados"
+      },
+      "sops_ready": {
+        "name": "SOPS listo"
       }
     },
     "button": {
@@ -368,6 +423,29 @@
     "commit_signing_failed": {
       "title": "No se pueden firmar los commits",
       "description": "La firma de commits está activada, pero no se pudo firmar un commit. Con la firma activada, git-ha-ppens nunca crea commits sin firmar, por lo que los cambios de configuración permanecen sin confirmar en el directorio de trabajo hasta que se solucione.\n\nError: `{error}`\n\n1. Comprueba que la clave de firma exista en la ruta configurada, que Home Assistant pueda leerla y que no tenga frase de contraseña.\n2. Corrige la clave en **Ajustes → Dispositivos y servicios → git-ha-ppens → Configurar → Firma de commits** o desactiva allí la firma.\n3. Esta reparación desaparecerá tras el siguiente commit firmado correctamente."
+    },
+    "tracked_plaintext_secret": {
+      "title": "Git sigue secretos en texto plano",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Dejar de seguir secretos en texto plano",
+            "description": "El cifrado SOPS está activado, pero Git todavía sigue estos archivos de secretos en texto plano: `{paths}`. No se confirma ni se descarga nada hasta que dejen de seguirse.\n\nAl enviar esta reparación se eliminan del índice de Git y se confirman todos los cambios pendientes junto con sus copias cifradas.\n\n- Los archivos permanecen en este equipo.\n- Otros clones de este repositorio eliminarán estos archivos en su siguiente pull, salvo que usen esta versión de git-ha-ppens con SOPS activado. Haz antes una copia de seguridad de los archivos allí.\n- Los valores antiguos permanecen en el historial de Git. Cambia estos secretos (contraseñas, tokens, claves) allí donde se usen.",
+            "data": {
+              "confirm_untrack_secrets": "Entiendo que los valores antiguos permanecen en el historial de Git y que otros clones pueden eliminar estos archivos"
+            }
+          }
+        },
+        "error": {
+          "confirm_required": "Confirma las consecuencias antes de continuar.",
+          "untrack_failed": "No se pudieron dejar de seguir los archivos o falló el commit. Revisa los registros de Home Assistant e inténtalo de nuevo."
+        },
+        "abort": {
+          "integration_not_loaded": "git-ha-ppens no está cargado para esta entrada. Recarga la integración e inténtalo de nuevo.",
+          "sops_disabled": "El cifrado SOPS ya no está activado para esta entrada.",
+          "no_tracked_secrets": "Ya no se sigue ningún archivo de secretos en texto plano."
+        }
+      }
     }
   },
   "services": {
@@ -378,6 +456,26 @@
     "gc": {
       "name": "Recolección de basura",
       "description": "Elimina archivos temporales sobrantes de Git con más de dos semanas de antigüedad y optimiza el repositorio. El historial nunca se reescribe."
+    },
+    "encrypt_secrets": {
+      "name": "Cifrar secretos",
+      "description": "Cifra los archivos de secretos configurados en sus copias cifradas con SOPS. No se prepara ni se confirma nada. Solo disponible mientras SOPS está activado.",
+      "fields": {
+        "files": {
+          "name": "Archivos",
+          "description": "Archivos de secretos que cifrar, relativos al repositorio. Deben coincidir con los archivos de secretos configurados. Si se deja vacío, se cifran todos los archivos de secretos configurados."
+        }
+      }
+    },
+    "decrypt_secrets": {
+      "name": "Descifrar secretos",
+      "description": "Restaura los archivos de secretos configurados desde sus copias cifradas con SOPS. Se niega a sobrescribir un archivo de secretos con cambios que aún no están cifrados. Solo disponible mientras SOPS está activado.",
+      "fields": {
+        "files": {
+          "name": "Archivos",
+          "description": "Archivos de secretos que restaurar, relativos al repositorio. Deben coincidir con los archivos de secretos configurados y tener una copia cifrada. Si se deja vacío, se restauran todos los archivos de secretos configurados con copia cifrada."
+        }
+      }
     }
   }
 }
