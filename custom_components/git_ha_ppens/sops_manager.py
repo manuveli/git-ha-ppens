@@ -319,14 +319,17 @@ def _is_verified_download(path: Path) -> bool:
     if asset is None:
         return False
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        # Non-blocking, so that a FIFO at the path cannot hang the thread.
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
         _download_identities.pop(path, None)
         return False
     except OSError as err:
-        _LOGGER.warning("Not using the downloaded sops at %s: %s", path, err)
-        return False
-    with os.fdopen(fd, "rb") as binary:
+        return _remember_download_check(
+            path, (-1, err.errno or 0), f"it cannot be opened: {err}"
+        )
+    identity: tuple[int, ...] | None = None
+    try:
         info = os.fstat(fd)
         identity = (
             info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
@@ -338,16 +341,36 @@ def _is_verified_download(path: Path) -> bool:
         if problem is None and not os.access(path, os.X_OK):
             problem = "it cannot be executed here, for example on a noexec mount"
         if problem is None:
-            digest = hashlib.sha256()
-            for block in iter(functools.partial(binary.read, 1 << 20), b""):
-                digest.update(block)
-            if digest.hexdigest() != asset.sha256:
-                problem = "it does not match the pinned SHA-256"
-    _download_identities[path] = (identity, problem is None)
-    if problem is not None:
+            problem = _hash_problem(fd, asset)
+    except OSError as err:
+        return _remember_download_check(path, identity, f"it cannot be read: {err}")
+    finally:
+        os.close(fd)
+    return _remember_download_check(path, identity, problem)
+
+
+def _hash_problem(fd: int, asset: SopsAsset) -> str | None:
+    """Return why the open regular file fd does not hold the pinned binary."""
+    digest = hashlib.sha256()
+    while block := os.read(fd, 1 << 20):
+        digest.update(block)
+    if digest.hexdigest() != asset.sha256:
+        return "it does not match the pinned SHA-256"
+    return None
+
+
+def _remember_download_check(
+    path: Path, identity: tuple[int, ...] | None, problem: str | None
+) -> bool:
+    """Store a check result; log a problem once per identity. Return ok."""
+    known = _download_identities.get(path)
+    if identity is not None:
+        _download_identities[path] = (identity, problem is None)
+    if problem is None:
+        return True
+    if identity is None or known is None or known[0] != identity:
         _LOGGER.warning("Not using the downloaded sops at %s: %s", path, problem)
-        return False
-    return True
+    return False
 
 
 def verified_downloaded_sops(storage_dir: Path) -> Path | None:
