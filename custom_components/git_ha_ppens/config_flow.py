@@ -106,6 +106,7 @@ from .sops_manager import (
     generate_age_keypair,
     sops_download_asset,
     validate_age_recipient,
+    verified_downloaded_sops,
     validate_age_secret_key,
 )
 from .tracked_secrets import (
@@ -793,6 +794,14 @@ class GitHaPpensOptionsFlow(OptionsFlow):
         except SopsDownloadError as err:
             _LOGGER.error("Could not download sops: %s", err)
             return self._async_show_sops_download({"base": "sops_download_failed"})
+        # The lookup logs why it does not use the copy.
+        if (
+            await self.hass.async_add_executor_job(
+                verified_downloaded_sops, self._sops_storage_dir()
+            )
+            is None
+        ):
+            return self._async_show_sops_download({"base": "sops_download_unusable"})
         return self.async_abort(
             reason="sops_download_complete",
             description_placeholders={

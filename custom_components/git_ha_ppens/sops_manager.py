@@ -288,37 +288,72 @@ def downloaded_sops_path(storage_dir: Path) -> Path:
     return storage_dir / SOPS_DOWNLOAD_FILENAME
 
 
+# Per downloaded copy: the identity it was last checked with, and the result.
+_download_identities: dict[Path, tuple[tuple[int, ...], bool]] = {}
+
+
+def _download_problem(info: os.stat_result, asset: SopsAsset) -> str | None:
+    """Return why a downloaded copy with these attributes is not used."""
+    if not stat.S_ISREG(info.st_mode):
+        return "it is not a regular file"
+    if info.st_uid != os.getuid():
+        return "it is owned by another user"
+    if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        return "others can write to it"
+    if info.st_size != asset.size:
+        return f"it has {info.st_size} bytes, expected {asset.size}"
+    return None
+
+
 def _is_verified_download(path: Path) -> bool:
     """Return whether path is the pinned sops binary, written by this install.
 
-    The copy is checked again before each lookup uses it: a regular file, not
-    a link, owned by this user, writable by nobody else, and with the pinned
-    size and SHA-256. A copy from an older pinned version therefore no longer
-    counts and has to be downloaded again.
+    The copy must be a regular file, not a link, owned by this user, writable
+    by nobody else, executable here, and have the pinned size and SHA-256. A
+    copy from an older pinned version therefore no longer counts. The result
+    is remembered for the file's identity (inode, size, mtime and ctime), so
+    an unchanged copy is not hashed again and a rejected one is reported once;
+    any change to the file checks it again.
     """
     asset = sops_download_asset()
     if asset is None:
         return False
     try:
-        info = path.lstat()
-    except OSError:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        _download_identities.pop(path, None)
         return False
-    if (
-        not stat.S_ISREG(info.st_mode)
-        or info.st_uid != os.getuid()
-        or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
-        or info.st_size != asset.size
-        or not os.access(path, os.X_OK)
-    ):
+    except OSError as err:
+        _LOGGER.warning("Not using the downloaded sops at %s: %s", path, err)
         return False
-    digest = hashlib.sha256()
-    try:
-        with path.open("rb") as binary:
+    with os.fdopen(fd, "rb") as binary:
+        info = os.fstat(fd)
+        identity = (
+            info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+        )
+        known = _download_identities.get(path)
+        if known is not None and known[0] == identity:
+            return known[1]
+        problem = _download_problem(info, asset)
+        if problem is None and not os.access(path, os.X_OK):
+            problem = "it cannot be executed here, for example on a noexec mount"
+        if problem is None:
+            digest = hashlib.sha256()
             for block in iter(functools.partial(binary.read, 1 << 20), b""):
                 digest.update(block)
-    except OSError:
+            if digest.hexdigest() != asset.sha256:
+                problem = "it does not match the pinned SHA-256"
+    _download_identities[path] = (identity, problem is None)
+    if problem is not None:
+        _LOGGER.warning("Not using the downloaded sops at %s: %s", path, problem)
         return False
-    return digest.hexdigest() == asset.sha256
+    return True
+
+
+def verified_downloaded_sops(storage_dir: Path) -> Path | None:
+    """Return the downloaded sops binary if the lookup would use it."""
+    downloaded = downloaded_sops_path(storage_dir)
+    return downloaded if _is_verified_download(downloaded) else None
 
 
 def find_sops_binary(custom_path: str = "", storage_dir: Path | None = None) -> Path:
@@ -347,8 +382,8 @@ def find_sops_binary(custom_path: str = "", storage_dir: Path | None = None) -> 
         return Path(which_sops)
 
     if storage_dir is not None:
-        downloaded = downloaded_sops_path(storage_dir)
-        if _is_verified_download(downloaded):
+        downloaded = verified_downloaded_sops(storage_dir)
+        if downloaded is not None:
             return downloaded
 
     raise SopsBinaryNotFoundError(
@@ -579,10 +614,16 @@ class SopsManager:
 
     async def get_binary_path(self) -> Path:
         """Get or discover the SOPS binary path."""
-        if self._cached_binary_path and await asyncio.to_thread(
-            _is_executable_file, self._cached_binary_path
-        ):
-            return self._cached_binary_path
+        cached = self._cached_binary_path
+        if cached is not None:
+            # A downloaded copy is verified again whenever it changed.
+            check = (
+                _is_verified_download
+                if cached == downloaded_sops_path(self._storage_dir)
+                else _is_executable_file
+            )
+            if await asyncio.to_thread(check, cached):
+                return cached
 
         self._cached_binary_path = await asyncio.to_thread(
             find_sops_binary, self._custom_binary_path, self._storage_dir

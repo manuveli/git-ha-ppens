@@ -196,7 +196,7 @@
         "title": "Scarica sops",
         "description": "Scarica la release ufficiale {version} di sops per questo sistema da {host}:\n\n`{url}`\n\nDimensione: {size}. Il file viene verificato con il checksum SHA-256 incluso in questa integrazione prima di essere reso eseguibile e viene salvato come `.storage/git_ha_ppens/sops`. Viene usato solo se non è impostato un percorso per sops e sops non è nel PATH. Nessun’altra impostazione viene modificata.",
         "data": {
-          "sops_download_confirm": "Scarica sops {version} da {host} ({size})"
+          "sops_download_confirm": "Scarica questa release di sops"
         }
       },
       "sops_replace_secrets": {
@@ -240,6 +240,7 @@
       "sops_binary_not_found": "Il programma sops non è stato trovato. Installa sops sull’host di Home Assistant, inserisci il percorso del programma sops oppure scaricalo con l’opzione in fondo a questo modulo.",
       "sops_download_failed": "Non è stato possibile scaricare sops e non è stato installato nulla. Il log contiene i dettagli.",
       "sops_download_checksum": "Il file scaricato non corrispondeva al checksum SHA-256 atteso ed è stato eliminato. Non è stato installato nulla.",
+      "sops_download_unusable": "sops è stato scaricato, ma qui non può essere usato, quindi la crittografia non lo troverebbe. Il log indica il motivo, per esempio una cartella `.storage` montata con noexec.",
       "sops_existing_sidecars_need_key": "Il repository contiene già file dei segreti cifrati. Inserisci la chiave segreta age per cui sono stati cifrati; una nuova chiave non può decifrarli.",
       "sops_key_cannot_decrypt": "Questa chiave age non può decifrare i file dei segreti cifrati nel repository. Inserisci la chiave per cui sono stati cifrati.",
       "sops_settings_changed": "Nel frattempo le impostazioni SOPS sono state modificate, quindi non è stato salvato nulla. Controlla le impostazioni e salva di nuovo."

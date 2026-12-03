@@ -6,6 +6,7 @@ source and size. Setup, polling and the binary lookup never download.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import os
@@ -33,6 +34,8 @@ _MAX_REDIRECTS = 5
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _TIMEOUT = aiohttp.ClientTimeout(total=900, sock_connect=30, sock_read=60)
 _CHUNK_SIZE = 1 << 20
+# One download at a time, as each removes the partial files of earlier ones.
+_DOWNLOAD_LOCK = asyncio.Lock()
 _TEMP_PREFIX = ".sops-download-"
 _TEMP_SUFFIX = ".tmp"
 # Keeps the binary out of commits even where .storage is tracked.
@@ -60,8 +63,11 @@ async def download_sops(session: aiohttp.ClientSession, storage_dir: Path) -> Pa
 
     The file is written to a temporary file next to its destination, checked
     against the pinned size and SHA-256, and only then made executable and
-    renamed into place. On any failure, including cancellation, the temporary
-    file is removed and an existing copy stays as it was.
+    renamed into place. Partial files of an earlier download are removed
+    first. On any failure, including cancellation while downloading, the
+    temporary file is removed and an existing copy stays as it was. A
+    cancellation that arrives while the verified file is being installed waits
+    for that step: if the rename already happened, the new copy stays.
 
     Raises:
         SopsDownloadUnsupportedError: No pinned release for this platform.
@@ -73,6 +79,14 @@ async def download_sops(session: aiohttp.ClientSession, storage_dir: Path) -> Pa
         raise SopsDownloadUnsupportedError(
             "No pinned sops release exists for this platform"
         )
+    async with _DOWNLOAD_LOCK:
+        return await _download(session, storage_dir, asset)
+
+
+async def _download(
+    session: aiohttp.ClientSession, storage_dir: Path, asset: SopsAsset
+) -> Path:
+    """Download and install asset; see download_sops()."""
     target = downloaded_sops_path(storage_dir)
     temp_path = storage_dir / f"{_TEMP_PREFIX}{secrets.token_hex(8)}{_TEMP_SUFFIX}"
     # Holds the open temporary file, so that a cancelled open still closes it.
@@ -110,7 +124,11 @@ async def _fetch(
             raise SopsDownloadError(f"Refusing to download sops over {url.scheme}")
         try:
             async with session.get(
-                url, allow_redirects=False, timeout=_TIMEOUT
+                url,
+                allow_redirects=False,
+                timeout=_TIMEOUT,
+                # The pinned size and checksum are those of the raw file.
+                headers={"Accept-Encoding": "identity"},
             ) as response:
                 if response.status in _REDIRECT_STATUSES:
                     location = response.headers.get("Location")
@@ -152,8 +170,14 @@ async def _stream(
 
 
 def _open_temp_file(storage_dir: Path, temp_path: Path) -> BinaryIO:
-    """Create the folder, its .gitignore and the private temporary file."""
+    """Create the folder, its .gitignore and the private temporary file.
+
+    Partial files left by an earlier download, for example after Home
+    Assistant stopped during it, are removed first.
+    """
     storage_dir.mkdir(parents=True, exist_ok=True)
+    for stale in storage_dir.glob(f"{_TEMP_PREFIX}*{_TEMP_SUFFIX}"):
+        stale.unlink(missing_ok=True)
     gitignore = storage_dir / ".gitignore"
     if (
         not gitignore.is_file()

@@ -216,7 +216,7 @@
         "title": "sops herunterladen",
         "description": "Lade das offizielle sops-Release {version} für dieses System von {host} herunter:\n\n`{url}`\n\nGröße: {size}. Die Datei wird mit der in dieser Integration hinterlegten SHA-256-Prüfsumme geprüft, bevor sie ausführbar gemacht wird, und als `.storage/git_ha_ppens/sops` gespeichert. Sie wird nur verwendet, wenn kein Pfad zu sops gesetzt ist und sops nicht im PATH liegt. Keine andere Einstellung wird geändert.",
         "data": {
-          "sops_download_confirm": "sops {version} von {host} herunterladen ({size})"
+          "sops_download_confirm": "Dieses sops-Release herunterladen"
         }
       },
       "sops_replace_secrets": {
@@ -260,6 +260,7 @@
       "sops_binary_not_found": "Das Programm sops wurde nicht gefunden. Installiere sops auf dem Home-Assistant-Host, gib den Pfad zum Programm sops an oder lade es mit der Option am Ende dieses Formulars herunter.",
       "sops_download_failed": "sops konnte nicht heruntergeladen werden, es wurde nichts installiert. Details stehen im Log.",
       "sops_download_checksum": "Die heruntergeladene Datei entsprach nicht der erwarteten SHA-256-Prüfsumme und wurde gelöscht. Es wurde nichts installiert.",
+      "sops_download_unusable": "sops wurde heruntergeladen, kann hier aber nicht verwendet werden, daher würde die Verschlüsselung es nicht finden. Der Grund steht im Log, zum Beispiel ein mit noexec eingehängter `.storage`-Ordner.",
       "sops_existing_sidecars_need_key": "Das Repository enthält bereits verschlüsselte Secret-Dateien. Gib den geheimen age-Schlüssel ein, für den sie verschlüsselt wurden; ein neuer Schlüssel kann sie nicht entschlüsseln.",
       "sops_key_cannot_decrypt": "Dieser age-Schlüssel kann die verschlüsselten Secret-Dateien im Repository nicht entschlüsseln. Gib den Schlüssel ein, für den sie verschlüsselt wurden.",
       "sops_settings_changed": "Die SOPS-Einstellungen wurden inzwischen geändert, deshalb wurde nichts gespeichert. Prüfe die Einstellungen und speichere erneut."

@@ -208,7 +208,7 @@
         "title": "Download sops",
         "description": "Download the official sops {version} release for this system from {host}:\n\n`{url}`\n\nSize: {size}. The file is checked against the SHA-256 checksum built into this integration before it is made executable, and stored as `.storage/git_ha_ppens/sops`. It is used only when no path to sops is set and sops is not on the PATH. No other setting is changed.",
         "data": {
-          "sops_download_confirm": "Download sops {version} from {host} ({size})"
+          "sops_download_confirm": "Download this sops release"
         }
       },
       "sops_replace_secrets": {
@@ -252,6 +252,7 @@
       "sops_binary_not_found": "The sops program was not found. Install sops on the Home Assistant host, enter the path to the sops program, or download it with the option at the end of this form.",
       "sops_download_failed": "sops could not be downloaded, and nothing was installed. The log has the details.",
       "sops_download_checksum": "The downloaded file did not match the expected SHA-256 checksum and was deleted. Nothing was installed.",
+      "sops_download_unusable": "sops was downloaded, but it cannot be used here, so encryption would not find it. The log names the reason, for example a `.storage` folder mounted noexec.",
       "sops_existing_sidecars_need_key": "The repository already holds encrypted secret files. Enter the age secret key they were encrypted for; a new key cannot decrypt them.",
       "sops_key_cannot_decrypt": "This age key cannot decrypt the encrypted secret files in the repository. Enter the key they were encrypted for.",
       "sops_settings_changed": "The SOPS settings were changed meanwhile, so nothing was saved. Review the settings and save again."

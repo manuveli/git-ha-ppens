@@ -196,7 +196,7 @@
         "title": "sops'u indir",
         "description": "Bu sistem için resmi sops {version} sürümünü {host} adresinden indirin:\n\n`{url}`\n\nBoyut: {size}. Dosya, çalıştırılabilir yapılmadan önce bu entegrasyonda yerleşik SHA-256 sağlama toplamıyla doğrulanır ve `.storage/git_ha_ppens/sops` olarak kaydedilir. Yalnızca sops için bir yol ayarlanmamışsa ve sops PATH içinde değilse kullanılır. Başka hiçbir ayar değiştirilmez.",
         "data": {
-          "sops_download_confirm": "sops {version} sürümünü {host} adresinden indir ({size})"
+          "sops_download_confirm": "Bu sops sürümünü indir"
         }
       },
       "sops_replace_secrets": {
@@ -240,6 +240,7 @@
       "sops_binary_not_found": "sops programı bulunamadı. sops'u Home Assistant ana bilgisayarına kurun, sops programının yolunu girin veya bu formun sonundaki seçenekle indirin.",
       "sops_download_failed": "sops indirilemedi ve hiçbir şey kurulmadı. Ayrıntılar günlükte.",
       "sops_download_checksum": "İndirilen dosya beklenen SHA-256 sağlama toplamıyla eşleşmedi ve silindi. Hiçbir şey kurulmadı.",
+      "sops_download_unusable": "sops indirildi ancak burada kullanılamıyor, bu yüzden şifreleme onu bulamaz. Nedeni günlükte yazar, örneğin noexec ile bağlanmış bir `.storage` klasörü.",
       "sops_existing_sidecars_need_key": "Depo zaten şifrelenmiş gizli bilgi dosyaları içeriyor. Bunların şifrelendiği age gizli anahtarını girin; yeni bir anahtar bunları çözemez.",
       "sops_key_cannot_decrypt": "Bu age anahtarı depodaki şifrelenmiş gizli bilgi dosyalarını çözemiyor. Bunların şifrelendiği anahtarı girin.",
       "sops_settings_changed": "SOPS ayarları bu arada değiştirildi, bu yüzden hiçbir şey kaydedilmedi. Ayarları gözden geçirip yeniden kaydedin."

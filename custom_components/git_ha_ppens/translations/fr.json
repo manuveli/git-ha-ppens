@@ -199,7 +199,7 @@
         "title": "Télécharger sops",
         "description": "Téléchargez la version officielle {version} de sops pour ce système depuis {host} :\n\n`{url}`\n\nTaille : {size}. Le fichier est vérifié avec la somme SHA-256 intégrée à cette intégration avant d’être rendu exécutable, puis enregistré sous `.storage/git_ha_ppens/sops`. Il n’est utilisé que si aucun chemin vers sops n’est défini et que sops n’est pas dans le PATH. Aucun autre paramètre n’est modifié.",
         "data": {
-          "sops_download_confirm": "Télécharger sops {version} depuis {host} ({size})"
+          "sops_download_confirm": "Télécharger cette version de sops"
         }
       },
       "sops_replace_secrets": {
@@ -243,6 +243,7 @@
       "sops_binary_not_found": "Le programme sops est introuvable. Installez sops sur l’hôte Home Assistant, indiquez le chemin du programme sops ou téléchargez-le avec l’option en bas de ce formulaire.",
       "sops_download_failed": "sops n’a pas pu être téléchargé et rien n’a été installé. Le journal contient les détails.",
       "sops_download_checksum": "Le fichier téléchargé ne correspondait pas à la somme SHA-256 attendue et a été supprimé. Rien n’a été installé.",
+      "sops_download_unusable": "sops a été téléchargé, mais ne peut pas être utilisé ici, le chiffrement ne le trouverait donc pas. Le journal indique la raison, par exemple un dossier `.storage` monté en noexec.",
       "sops_existing_sidecars_need_key": "Le dépôt contient déjà des fichiers de secrets chiffrés. Saisissez la clé secrète age pour laquelle ils ont été chiffrés ; une nouvelle clé ne peut pas les déchiffrer.",
       "sops_key_cannot_decrypt": "Cette clé age ne peut pas déchiffrer les fichiers de secrets chiffrés du dépôt. Saisissez la clé pour laquelle ils ont été chiffrés.",
       "sops_settings_changed": "Les paramètres SOPS ont été modifiés entre-temps, rien n’a donc été enregistré. Vérifiez les paramètres et enregistrez de nouveau."
