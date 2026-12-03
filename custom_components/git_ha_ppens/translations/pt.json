@@ -82,7 +82,8 @@
           "general": "Configurações gerais",
           "gitignore": "Editar .gitignore",
           "restore": "Restaurar configuração",
-          "signing": "Assinatura de commits"
+          "signing": "Assinatura de commits",
+          "sops": "Encriptação de segredos (SOPS)"
         }
       },
       "restore": {"title": "Restaurar configuração", "menu_options": {"restore_recent": "Escolher um commit recente", "restore_sha": "Inserir o SHA de um commit anterior"}},
@@ -167,6 +168,43 @@
           "commit_signing": "Requer Git 2.34 ou mais recente e ssh-keygen no anfitrião do Home Assistant.",
           "signing_key_path": "Caminho absoluto para a chave privada. Uma chave dentro do repositório tem de estar excluída no .gitignore."
         }
+      },
+      "sops": {
+        "title": "Encriptação de segredos (SOPS)",
+        "description": "Encripta os ficheiros de segredos com SOPS e age antes de serem incluídos num commit. O Git guarda então apenas uma cópia encriptada ao lado de cada ficheiro (por exemplo `secrets.enc.yaml`), e o ficheiro em texto simples é excluído pelo .gitignore. A encriptação está desativada por predefinição; nada muda enquanto não a ativares aqui.\n\n- Deixa a chave age vazia para manter a chave guardada. Se ainda não houver nenhuma guardada, é gerado um novo par de chaves e mostrado uma única vez.\n- Introduzir outra chave volta a encriptar os ficheiros encriptados para ela e inclui-os num commit. Os commits anteriores só continuam legíveis com a chave antiga, por isso guarda-a enquanto precisares desse histórico.\n- Desativar a encriptação mantém a chave e não altera nenhum ficheiro.\n\nO programa `sops` tem de estar instalado no anfitrião do Home Assistant ou ser transferido com a opção no fim deste formulário.",
+        "data": {
+          "sops_enabled": "Encriptar segredos com SOPS",
+          "sops_age_key": "Chave secreta age",
+          "sops_age_recipient": "Destinatário age (chave pública)",
+          "sops_secrets_files": "Ficheiros de segredos",
+          "sops_binary_path": "Caminho do programa sops",
+          "sops_download": "Transferir o sops em vez de guardar"
+        },
+        "data_description": {
+          "sops_age_key": "Começa por AGE-SECRET-KEY-1. A chave guardada nunca é mostrada aqui; deixa o campo vazio para a manter.",
+          "sops_age_recipient": "Começa por age1. Deixa-o inalterado para o derivar da chave.",
+          "sops_secrets_files": "Um caminho ou padrão glob relativo ao repositório por linha, por exemplo `secrets.yaml` ou `esphome/secrets.yaml`. Deixa vazio para usar os valores predefinidos.",
+          "sops_binary_path": "Caminho absoluto do executável sops. Deixa vazio para usar o sops do PATH. Se não existir aí, é usado um sops transferido aqui.",
+          "sops_download": "Só é necessário se o sops não estiver instalado. Abre uma confirmação à parte que indica a versão, a origem e o tamanho antes de transferir o que quer que seja. Nada mais deste formulário é guardado."
+        }
+      },
+      "sops_key_generated": {
+        "title": "Faz uma cópia de segurança da nova chave age",
+        "description": "Foi gerado um novo par de chaves age. **Esta é a única vez que a chave secreta é mostrada.** Guarda-a num gestor de palavras-passe ou noutro local seguro antes de continuares. Sem ela, os segredos encriptados no teu repositório não podem ser desencriptados, por exemplo depois de voltares a instalar o Home Assistant.\n\nChave secreta:\n\n`{secret_key}`\n\nDestinatário (chave pública):\n\n`{recipient}`\n\nSubmete para ativar a encriptação com esta chave."
+      },
+      "sops_download": {
+        "title": "Transferir o sops",
+        "description": "Transfere a versão oficial {version} do sops para este sistema a partir de {host}:\n\n`{url}`\n\nTamanho: {size}. O ficheiro é verificado com o checksum SHA-256 incluído nesta integração antes de ser tornado executável e é guardado como `.storage/git_ha_ppens/sops`. Só é usado se não estiver definido um caminho para o sops e o sops não estiver no PATH. Nenhuma outra definição é alterada.",
+        "data": {
+          "sops_download_confirm": "Transferir esta versão do sops"
+        }
+      },
+      "sops_replace_secrets": {
+        "title": "Substituir os segredos encriptados?",
+        "description": "Estes ficheiros de segredos diferem das suas cópias encriptadas no repositório: `{files}`.\n\nAssim que a encriptação estiver ativa, o próximo commit substitui as cópias encriptadas por estes ficheiros locais. Se as cópias encriptadas estiverem atualizadas, por exemplo depois de configurares o Home Assistant de novo, deixa a caixa desmarcada e move estes ficheiros para fora do repositório. Depois ativa novamente a encriptação e chama `git_ha_ppens.decrypt_secrets` para os restaurar a partir do repositório.",
+        "data": {
+          "sops_replace_encrypted": "Os ficheiros locais estão atualizados e substituem as cópias encriptadas"
+        }
       }
     },
     "error": {
@@ -188,12 +226,33 @@
       "signing_key_not_found": "A chave de assinatura não foi encontrada ou não pode ser lida. Introduz o caminho absoluto para um ficheiro de chave privada legível.",
       "signing_not_supported": "A assinatura de commits com SSH requer Git 2.34 ou mais recente e ssh-keygen no anfitrião do Home Assistant.",
       "signing_key_not_ignored": "A chave de assinatura está dentro do repositório e pode ser incluída num commit. Exclui-a no .gitignore (por exemplo `.ssh/`) e certifica-te de que não está rastreada.",
-      "signing_test_failed": "Uma assinatura de teste com esta chave falhou. Usa uma chave SSH privada sem frase-passe e verifica as permissões do ficheiro."
+      "signing_test_failed": "Uma assinatura de teste com esta chave falhou. Usa uma chave SSH privada sem frase-passe e verifica as permissões do ficheiro.",
+      "invalid_age_secret_key": "Chave secreta age inválida. Tem de começar por AGE-SECRET-KEY-1 e ter uma soma de verificação válida.",
+      "invalid_age_recipient": "Destinatário age inválido. Tem de começar por age1 e ter uma soma de verificação válida.",
+      "sops_recipient_mismatch": "Este destinatário não pertence à chave age. Esvazia o campo para o derivar da chave.",
+      "sops_secrets_files_invalid": "Usa caminhos relativos ao repositório: sem caminhos absolutos e sem '..'.",
+      "sops_binary_path_invalid": "Não existe nenhum ficheiro executável neste caminho.",
+      "sops_key_change_requires_enabled": "Para mudar a chave age, volta primeiro a ativar a encriptação com a chave guardada (deixa o campo da chave vazio) e depois introduz a nova chave.",
+      "sops_not_loaded": "A integração não está carregada. Recarrega-a antes de mudar a chave age.",
+      "sops_rotation_failed": "Não foi possível mudar a chave age; a chave guardada continua em uso. Verifica os registos.",
+      "sops_key_already_stored": "Entretanto foi guardada uma chave age, por isso a chave gerada foi descartada e nada foi alterado. Revê as definições e guarda novamente.",
+      "sops_rotation_with_other_changes": "Muda a chave age isoladamente. Guarda as alterações aos ficheiros de segredos ou ao caminho do sops antes ou depois de mudar a chave.",
+      "sops_binary_not_found": "O programa sops não foi encontrado. Instala o sops no anfitrião do Home Assistant, introduz o caminho para o programa sops ou transfere-o com a opção no fim deste formulário.",
+      "sops_download_failed": "Não foi possível transferir o sops e nada foi instalado. O registo tem os detalhes.",
+      "sops_download_checksum": "O ficheiro transferido não correspondia ao checksum SHA-256 esperado e foi eliminado. Nada foi instalado.",
+      "sops_download_unusable": "O sops foi transferido, mas não pode ser usado aqui, por isso a encriptação não o encontraria. O registo indica o motivo, por exemplo uma pasta `.storage` montada com noexec.",
+      "sops_existing_sidecars_need_key": "O repositório já contém ficheiros de segredos encriptados. Introduz a chave secreta age para a qual foram encriptados; uma chave nova não os consegue desencriptar.",
+      "sops_key_cannot_decrypt": "Esta chave age não consegue desencriptar os ficheiros de segredos encriptados do repositório. Introduz a chave para a qual foram encriptados.",
+      "sops_settings_changed": "As definições do SOPS foram alteradas entretanto, por isso nada foi guardado. Revê as definições e guarda novamente."
     },
     "abort": {
       "restore_preview_missing": "A pré-visualização expirou. Inicia novamente a restauração.",
       "restore_success": "Configuração restaurada de `{target_hash}` no novo commit `{restore_hash}`.",
-      "restore_success_push_failed": "Configuração restaurada de `{target_hash}` no commit local `{restore_hash}`, mas o push falhou. Usa o botão Push para tentar novamente."
+      "restore_success_push_failed": "Configuração restaurada de `{target_hash}` no commit local `{restore_hash}`, mas o push falhou. Usa o botão Push para tentar novamente.",
+      "sops_replace_not_confirmed": "A encriptação continua desativada e nada foi alterado. Para restaurar `{files}` a partir do repositório, move estes ficheiros para fora do repositório, ativa novamente a encriptação e chama `git_ha_ppens.decrypt_secrets`.",
+      "sops_download_not_confirmed": "Nada foi transferido e nenhuma definição foi alterada.",
+      "sops_download_unsupported": "Não existe uma transferência oficial do sops para este sistema. Só é suportado Linux em amd64 (x86-64) e arm64 (aarch64). Instala o sops no anfitrião e introduz o respetivo caminho.",
+      "sops_download_complete": "O sops {version} foi transferido, verificado e guardado em `{path}`. Nenhuma definição foi alterada. Abre novamente Encriptação de segredos (SOPS) para ativar a encriptação."
     }
   },
   "entity": {
@@ -233,11 +292,22 @@
       },
       "garbage_size": {
         "name": "Tamanho do lixo do Git"
+      },
+      "sops_status": {
+        "name": "Estado do SOPS",
+        "state": {
+          "ready": "Pronto",
+          "sops_not_found": "sops não encontrado",
+          "key_missing": "Chave age ausente"
+        }
       }
     },
     "binary_sensor": {
       "dirty": {
         "name": "Alterações não Committadas"
+      },
+      "sops_ready": {
+        "name": "SOPS pronto"
       }
     },
     "button": {
@@ -365,6 +435,29 @@
     "commit_signing_failed": {
       "title": "Não é possível assinar commits",
       "description": "A assinatura de commits está ativa, mas não foi possível assinar um commit. Com a assinatura ativa, o git-ha-ppens nunca cria commits não assinados, pelo que as alterações de configuração permanecem por confirmar no diretório de trabalho até o problema ser resolvido.\n\nErro: `{error}`\n\n1. Verifica se a chave de assinatura existe no caminho configurado, se pode ser lida pelo Home Assistant e se não tem frase-passe.\n2. Corrige a chave em **Definições → Dispositivos e serviços → git-ha-ppens → Configurar → Assinatura de commits** ou desativa aí a assinatura.\n3. Esta reparação desaparece após o próximo commit assinado com sucesso."
+    },
+    "tracked_plaintext_secret": {
+      "title": "O Git está a seguir segredos em texto simples",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Deixar de seguir segredos em texto simples",
+            "description": "A encriptação SOPS está ativa, mas o Git ainda segue estes ficheiros de segredos em texto simples: `{paths}`. Nada é confirmado nem obtido com pull enquanto continuarem a ser seguidos.\n\nAo submeter esta reparação, são removidos do índice do Git e todas as alterações pendentes são confirmadas juntamente com as respetivas cópias encriptadas.\n\n- Os ficheiros permanecem nesta máquina.\n- Outros clones deste repositório eliminam estes ficheiros no próximo pull, a menos que executem esta versão do git-ha-ppens com o SOPS ativo. Faz primeiro uma cópia de segurança dos ficheiros nesses clones.\n- Os valores antigos permanecem no histórico do Git. Altera estes segredos (palavras-passe, tokens, chaves) em todos os locais onde são usados.",
+            "data": {
+              "confirm_untrack_secrets": "Compreendo que os valores antigos permanecem no histórico do Git e que outros clones podem eliminar estes ficheiros"
+            }
+          }
+        },
+        "error": {
+          "confirm_required": "Confirma as consequências antes de continuar.",
+          "untrack_failed": "Não foi possível deixar de seguir os ficheiros ou o commit falhou. Verifica os registos do Home Assistant e tenta novamente."
+        },
+        "abort": {
+          "integration_not_loaded": "O git-ha-ppens não está carregado para esta entrada. Recarrega a integração e tenta novamente.",
+          "sops_disabled": "A encriptação SOPS já não está ativa para esta entrada.",
+          "no_tracked_secrets": "Já não é seguido nenhum ficheiro de segredos em texto simples."
+        }
+      }
     }
   },
   "services": {
@@ -375,6 +468,26 @@
     "gc": {
       "name": "Recolha de lixo",
       "description": "Remove ficheiros temporários restantes do Git com mais de duas semanas e otimiza o repositório. O histórico nunca é reescrito."
+    },
+    "encrypt_secrets": {
+      "name": "Encriptar segredos",
+      "description": "Encripta os ficheiros de segredos configurados nas suas cópias encriptadas com o SOPS. Nada é preparado nem confirmado. Só está disponível enquanto o SOPS estiver ativado.",
+      "fields": {
+        "files": {
+          "name": "Ficheiros",
+          "description": "Ficheiros de segredos a encriptar, relativos ao repositório. Têm de corresponder aos ficheiros de segredos configurados. Se vazio, todos os ficheiros de segredos configurados são encriptados."
+        }
+      }
+    },
+    "decrypt_secrets": {
+      "name": "Desencriptar segredos",
+      "description": "Restaura os ficheiros de segredos configurados a partir das suas cópias encriptadas com o SOPS. Recusa-se a substituir um ficheiro de segredos com alterações ainda não encriptadas. Só está disponível enquanto o SOPS estiver ativado.",
+      "fields": {
+        "files": {
+          "name": "Ficheiros",
+          "description": "Ficheiros de segredos a restaurar, relativos ao repositório. Têm de corresponder aos ficheiros de segredos configurados e ter uma cópia encriptada. Se vazio, todos os ficheiros de segredos configurados com cópia encriptada são restaurados."
+        }
+      }
     }
   }
 }

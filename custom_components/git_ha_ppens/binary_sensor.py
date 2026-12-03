@@ -7,11 +7,13 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
 )
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .const import BINARY_SENSOR_SOPS_READY, DOMAIN, SOPS_STATUS_READY
 from .coordinator import GitHaPpensCoordinator
 
 
@@ -25,7 +27,28 @@ async def async_setup_entry(
     entity_ids: dict[str, str] = hass.data[DOMAIN][entry.entry_id]["entity_ids"][
         "binary_sensor"
     ]
-    async_add_entities([GitHaPpensDirtySensor(coordinator, entry, entity_ids["dirty"])])
+    entities: list[BinarySensorEntity] = [
+        GitHaPpensDirtySensor(coordinator, entry, entity_ids["dirty"])
+    ]
+    if coordinator.git_manager.sops_enabled:
+        entities.append(
+            GitHaPpensSopsReadySensor(
+                coordinator, entry, entity_ids[BINARY_SENSOR_SOPS_READY]
+            )
+        )
+    else:
+        _remove_sops_ready_entity(hass, entry)
+    async_add_entities(entities)
+
+
+def _remove_sops_ready_entity(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove the SOPS readiness sensor left from when SOPS was enabled."""
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id(
+        Platform.BINARY_SENSOR, DOMAIN, f"{entry.entry_id}_{BINARY_SENSOR_SOPS_READY}"
+    )
+    if entity_id is not None:
+        registry.async_remove(entity_id)
 
 
 class GitHaPpensDirtySensor(
@@ -83,3 +106,35 @@ class GitHaPpensDirtySensor(
             "changed_files": all_changes,
             "change_count": len(all_changes),
         }
+
+
+class GitHaPpensSopsReadySensor(
+    CoordinatorEntity[GitHaPpensCoordinator], BinarySensorEntity
+):
+    """Binary sensor that is on while SOPS can encrypt and decrypt secrets."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = BINARY_SENSOR_SOPS_READY
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:shield-lock-outline"
+
+    def __init__(
+        self,
+        coordinator: GitHaPpensCoordinator,
+        entry: ConfigEntry,
+        entity_id: str,
+    ) -> None:
+        """Initialize the binary sensor."""
+        super().__init__(coordinator)
+        self.entity_id = entity_id
+        self._attr_unique_id = f"{entry.entry_id}_{BINARY_SENSOR_SOPS_READY}"
+        # Links to the entry's device, which the other entities describe.
+        self._attr_device_info = {"identifiers": {(DOMAIN, entry.entry_id)}}
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return the readiness cached by the last poll, None if unchecked."""
+        status = self.coordinator.sops_status
+        if status is None:
+            return None
+        return status == SOPS_STATUS_READY
