@@ -87,6 +87,7 @@ from .git_manager import (
     StaleRestorePreviewError,
 )
 from .sops_manager import (
+    SidecarCheck,
     SopsBinaryNotFoundError,
     SopsConfigError,
     SopsError,
@@ -96,7 +97,11 @@ from .sops_manager import (
     validate_age_recipient,
     validate_age_secret_key,
 )
-from .tracked_secrets import create_tracked_secrets_issue_from_error
+from .tracked_secrets import (
+    async_create_sops_manager,
+    create_tracked_secrets_issue_from_error,
+    format_tracked_paths,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -186,6 +191,9 @@ def _age_recipient_of(secret_key: str) -> str | None:
     except SopsConfigError:
         return None
 
+
+# Confirms that local secret files replace the encrypted copies on enabling
+_SOPS_REPLACE_ENCRYPTED = "sops_replace_encrypted"
 
 # What an entry that never stored a SOPS setting uses.
 _SOPS_DEFAULTS: dict[str, Any] = {
@@ -349,6 +357,9 @@ class GitHaPpensOptionsFlow(OptionsFlow):
         self._restore_source_step = "restore_recent"
         # Settings with a generated key, from the sops step until it is saved
         self._generated_sops_data: dict[str, Any] | None = None
+        # Settings that replace encrypted copies, until that is confirmed
+        self._pending_sops_data: dict[str, Any] | None = None
+        self._sops_replaced_files = ""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -433,7 +444,74 @@ class GitHaPpensOptionsFlow(OptionsFlow):
         if errors:
             return self._async_show_sops_form(errors, user_input)
 
+        enabling = not current.get(CONF_SOPS_ENABLED, False)
+        stored_key = str(current.get(CONF_SOPS_AGE_KEY, "")).strip()
+        old_recipient = _age_recipient_of(stored_key)
+        key_changed = (
+            old_recipient is not None
+            and values[CONF_SOPS_AGE_RECIPIENT] != old_recipient
+        )
+        # A stored key that cannot decrypt the sidecars cannot rotate them; a
+        # key that decrypts all of them replaces it as it is.
+        new_key_check: SidecarCheck | None = None
+        if key_changed:
+            stored_key_check = await self._async_check_sidecars(values, stored_key)
+            if stored_key_check.undecryptable:
+                new_key_check = await self._async_check_sidecars(
+                    values, values[CONF_SOPS_AGE_KEY]
+                )
+                if new_key_check.undecryptable:
+                    new_key_check = None
+            # Only a running SOPS manager can re-encrypt the sidecars.
+            if enabling and new_key_check is None:
+                return self._async_show_sops_form(
+                    {CONF_SOPS_AGE_KEY: "sops_key_change_requires_enabled"},
+                    user_input,
+                )
+
+        if enabling:
+            return await self._async_enable_sops(values, user_input, new_key_check)
+        if key_changed and new_key_check is None:
+            return await self._async_rotate_sops_key(values, user_input)
+        return self._async_save_sops(values)
+
+    async def _async_check_sidecars(
+        self, values: dict[str, Any], secret_key: str
+    ) -> SidecarCheck:
+        """Check the configured sidecars with a key; no file is written."""
+        sops_manager = await async_create_sops_manager(
+            self.hass,
+            {
+                **self._config_entry.data,
+                **values,
+                CONF_SOPS_AGE_KEY: secret_key,
+                CONF_SOPS_AGE_RECIPIENT: "",
+            },
+        )
+        assert sops_manager is not None  # values enable SOPS
+        return await sops_manager.check_sidecars()
+
+    async def _async_enable_sops(
+        self,
+        values: dict[str, Any],
+        user_input: dict[str, Any],
+        check: SidecarCheck | None,
+    ) -> ConfigFlowResult:
+        """Enable SOPS unless that would replace sidecars unasked.
+
+        Sidecars in the repository, for example from another instance, need
+        the key they were encrypted for. A secret file that differs from its
+        sidecar replaces it on the next commit, so that is confirmed first.
+        """
+        if check is None:
+            check = await self._async_check_sidecars(
+                values, values[CONF_SOPS_AGE_KEY]
+            )
         if not values[CONF_SOPS_AGE_KEY]:
+            if check.sidecars:
+                return self._async_show_sops_form(
+                    {"base": "sops_existing_sidecars_need_key"}, user_input
+                )
             secret_key, recipient = generate_age_keypair()
             self._generated_sops_data = {
                 **values,
@@ -441,14 +519,40 @@ class GitHaPpensOptionsFlow(OptionsFlow):
                 CONF_SOPS_AGE_RECIPIENT: recipient,
             }
             return self._async_show_sops_key_generated()
+        if check.undecryptable:
+            return self._async_show_sops_form(
+                {CONF_SOPS_AGE_KEY: "sops_key_cannot_decrypt"}, user_input
+            )
+        if check.differing:
+            self._pending_sops_data = values
+            self._sops_replaced_files = format_tracked_paths(check.differing)
+            return self._async_show_sops_replace_secrets()
+        return self._async_save_sops(values)
 
-        old_recipient = _age_recipient_of(str(current.get(CONF_SOPS_AGE_KEY, "")))
-        if (
-            current.get(CONF_SOPS_ENABLED, False)
-            and old_recipient is not None
-            and values[CONF_SOPS_AGE_RECIPIENT] != old_recipient
-        ):
-            return await self._async_rotate_sops_key(values, user_input)
+    def _async_show_sops_replace_secrets(self) -> ConfigFlowResult:
+        """Ask whether local secret files replace their encrypted copies."""
+        return self.async_show_form(
+            step_id="sops_replace_secrets",
+            data_schema=vol.Schema(
+                {vol.Required(_SOPS_REPLACE_ENCRYPTED, default=False): bool}
+            ),
+            description_placeholders={"files": self._sops_replaced_files},
+        )
+
+    async def async_step_sops_replace_secrets(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Enable SOPS once the user confirmed the local secret files."""
+        if self._pending_sops_data is None:
+            return self._async_show_sops_form()
+        if user_input is None or _SOPS_REPLACE_ENCRYPTED not in user_input:
+            return self._async_show_sops_replace_secrets()
+        values, self._pending_sops_data = self._pending_sops_data, None
+        if not user_input[_SOPS_REPLACE_ENCRYPTED]:
+            return self.async_abort(
+                reason="sops_replace_not_confirmed",
+                description_placeholders={"files": self._sops_replaced_files},
+            )
         return self._async_save_sops(values)
 
     async def _async_validate_sops(
@@ -457,7 +561,7 @@ class GitHaPpensOptionsFlow(OptionsFlow):
         """Check a form that enables SOPS; return field errors and settings.
 
         An empty key field keeps the stored key. Without a stored key the
-        returned key is empty, and a key pair is generated. The recipient
+        returned key is empty. The recipient
         follows from the key; one the user entered must match it.
         """
         current = self._config_entry.data
@@ -470,11 +574,19 @@ class GitHaPpensOptionsFlow(OptionsFlow):
             errors[CONF_SOPS_SECRETS_FILES] = "sops_secrets_files_invalid"
 
         binary_path = str(user_input.get(CONF_SOPS_BINARY_PATH, "")).strip()
-        if binary_path:
+        # Without sops every commit would fail once encryption is on.
+        if (
+            binary_path
+            or not current.get(CONF_SOPS_ENABLED, False)
+            or binary_path != str(current.get(CONF_SOPS_BINARY_PATH, "")).strip()
+        ):
             try:
                 await self.hass.async_add_executor_job(find_sops_binary, binary_path)
             except SopsBinaryNotFoundError:
-                errors[CONF_SOPS_BINARY_PATH] = "sops_binary_path_invalid"
+                if binary_path:
+                    errors[CONF_SOPS_BINARY_PATH] = "sops_binary_path_invalid"
+                else:
+                    errors["base"] = "sops_binary_not_found"
 
         stored_key = str(current.get(CONF_SOPS_AGE_KEY, "")).strip()
         secret_key = str(user_input.get(CONF_SOPS_AGE_KEY, "")).strip() or stored_key
@@ -483,14 +595,6 @@ class GitHaPpensOptionsFlow(OptionsFlow):
             errors[CONF_SOPS_AGE_KEY] = "invalid_age_secret_key"
         elif secret_key:
             recipient = age_secret_to_recipient(secret_key)
-            stored_recipient_of_key = _age_recipient_of(stored_key)
-            # Only a running SOPS manager can re-encrypt the sidecars.
-            if (
-                not current.get(CONF_SOPS_ENABLED, False)
-                and stored_recipient_of_key is not None
-                and recipient != stored_recipient_of_key
-            ):
-                errors[CONF_SOPS_AGE_KEY] = "sops_key_change_requires_enabled"
 
         # The form shows the stored recipient; left as it is, it follows the key.
         entered_recipient = str(user_input.get(CONF_SOPS_AGE_RECIPIENT, "")).strip()

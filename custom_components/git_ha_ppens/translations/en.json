@@ -201,6 +201,13 @@
       "sops_key_generated": {
         "title": "Back up your new age key",
         "description": "A new age key pair was generated. **This is the only time the secret key is shown.** Store it in a password manager or another safe place before you continue. Without it, the encrypted secrets in your repository cannot be decrypted, for example after setting up Home Assistant again.\n\nSecret key:\n```\n{secret_key}\n```\n\nRecipient (public key):\n```\n{recipient}\n```\n\nSubmit to turn on encryption with this key."
+      },
+      "sops_replace_secrets": {
+        "title": "Replace the encrypted secrets?",
+        "description": "These secret files differ from their encrypted copies in the repository: `{files}`.\n\nOnce encryption is on, the next commit replaces the encrypted copies with these local files. If the encrypted copies are current, for example after setting up Home Assistant again, leave the box unchecked and move these files out of the repository. Then turn encryption on again and call `git_ha_ppens.decrypt_secrets` to restore them from the repository.",
+        "data": {
+          "sops_replace_encrypted": "The local files are current and replace the encrypted copies"
+        }
       }
     },
     "error": {
@@ -232,12 +239,16 @@
       "sops_not_loaded": "The integration is not loaded. Reload it before changing the age key.",
       "sops_rotation_failed": "The age key could not be changed; the stored key stays in use. Check the Home Assistant logs.",
       "sops_key_already_stored": "An age key was stored meanwhile, so the generated key was discarded and nothing was changed. Review the settings and save again.",
-      "sops_rotation_with_other_changes": "Change the age key on its own. Save changes to the secret files or the sops path before or after changing the key."
+      "sops_rotation_with_other_changes": "Change the age key on its own. Save changes to the secret files or the sops path before or after changing the key.",
+      "sops_binary_not_found": "The sops program was not found on the PATH. Install sops on the Home Assistant host or enter the path to the sops program.",
+      "sops_existing_sidecars_need_key": "The repository already holds encrypted secret files. Enter the age secret key they were encrypted for; a new key cannot decrypt them.",
+      "sops_key_cannot_decrypt": "This age key cannot decrypt the encrypted secret files in the repository. Enter the key they were encrypted for."
     },
     "abort": {
       "restore_preview_missing": "The restore preview expired. Start the restore flow again.",
       "restore_success": "Configuration restored from `{target_hash}` in new commit `{restore_hash}`.",
-      "restore_success_push_failed": "Configuration restored from `{target_hash}` in new local commit `{restore_hash}`, but pushing failed. Use the Push button to retry."
+      "restore_success_push_failed": "Configuration restored from `{target_hash}` in new local commit `{restore_hash}`, but pushing failed. Use the Push button to retry.",
+      "sops_replace_not_confirmed": "Encryption stays off and nothing was changed. To restore `{files}` from the repository, move these files out of the repository, turn encryption on again and call `git_ha_ppens.decrypt_secrets`."
     }
   },
   "entity": {

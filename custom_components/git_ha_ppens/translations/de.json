@@ -209,6 +209,13 @@
       "sops_key_generated": {
         "title": "Sichere deinen neuen age-Schlüssel",
         "description": "Ein neues age-Schlüsselpaar wurde erzeugt. **Der geheime Schlüssel wird nur dieses eine Mal angezeigt.** Speichere ihn in einem Passwortmanager oder an einem anderen sicheren Ort, bevor du fortfährst. Ohne ihn lassen sich die verschlüsselten Secrets in deinem Repository nicht entschlüsseln, zum Beispiel nach einer Neuinstallation von Home Assistant.\n\nGeheimer Schlüssel:\n```\n{secret_key}\n```\n\nEmpfänger (öffentlicher Schlüssel):\n```\n{recipient}\n```\n\nSende das Formular ab, um die Verschlüsselung mit diesem Schlüssel einzuschalten."
+      },
+      "sops_replace_secrets": {
+        "title": "Verschlüsselte Secrets ersetzen?",
+        "description": "Diese Secret-Dateien weichen von ihren verschlüsselten Kopien im Repository ab: `{files}`.\n\nSobald die Verschlüsselung eingeschaltet ist, ersetzt der nächste Commit die verschlüsselten Kopien durch diese lokalen Dateien. Sind die verschlüsselten Kopien aktuell, zum Beispiel nach einer Neuinstallation von Home Assistant, lass das Kästchen leer und verschiebe diese Dateien aus dem Repository. Schalte die Verschlüsselung danach erneut ein und rufe `git_ha_ppens.decrypt_secrets` auf, um sie aus dem Repository wiederherzustellen.",
+        "data": {
+          "sops_replace_encrypted": "Die lokalen Dateien sind aktuell und ersetzen die verschlüsselten Kopien"
+        }
       }
     },
     "error": {
@@ -240,12 +247,16 @@
       "sops_not_loaded": "Die Integration ist nicht geladen. Lade sie neu, bevor du den age-Schlüssel änderst.",
       "sops_rotation_failed": "Der age-Schlüssel konnte nicht geändert werden; der gespeicherte Schlüssel bleibt in Gebrauch. Prüfe die Home-Assistant-Protokolle.",
       "sops_key_already_stored": "Inzwischen wurde ein age-Schlüssel gespeichert. Der erzeugte Schlüssel wurde deshalb verworfen, und es wurde nichts geändert. Prüfe die Einstellungen und speichere erneut.",
-      "sops_rotation_with_other_changes": "Ändere den age-Schlüssel für sich allein. Speichere Änderungen an den Secret-Dateien oder am sops-Pfad vor oder nach dem Schlüsselwechsel."
+      "sops_rotation_with_other_changes": "Ändere den age-Schlüssel für sich allein. Speichere Änderungen an den Secret-Dateien oder am sops-Pfad vor oder nach dem Schlüsselwechsel.",
+      "sops_binary_not_found": "Das Programm sops wurde im PATH nicht gefunden. Installiere sops auf dem Home-Assistant-Host oder gib den Pfad zum Programm sops an.",
+      "sops_existing_sidecars_need_key": "Das Repository enthält bereits verschlüsselte Secret-Dateien. Gib den geheimen age-Schlüssel ein, für den sie verschlüsselt wurden; ein neuer Schlüssel kann sie nicht entschlüsseln.",
+      "sops_key_cannot_decrypt": "Dieser age-Schlüssel kann die verschlüsselten Secret-Dateien im Repository nicht entschlüsseln. Gib den Schlüssel ein, für den sie verschlüsselt wurden."
     },
     "abort": {
       "restore_preview_missing": "Die Vorschau ist abgelaufen. Starte die Wiederherstellung erneut.",
       "restore_success": "Konfiguration aus `{target_hash}` wurde im neuen Commit `{restore_hash}` wiederhergestellt.",
-      "restore_success_push_failed": "Konfiguration aus `{target_hash}` wurde im neuen lokalen Commit `{restore_hash}` wiederhergestellt, aber der Push ist fehlgeschlagen. Versuche es über den Push-Button erneut."
+      "restore_success_push_failed": "Konfiguration aus `{target_hash}` wurde im neuen lokalen Commit `{restore_hash}` wiederhergestellt, aber der Push ist fehlgeschlagen. Versuche es über den Push-Button erneut.",
+      "sops_replace_not_confirmed": "Die Verschlüsselung bleibt aus, und nichts wurde geändert. Um `{files}` aus dem Repository wiederherzustellen, verschiebe diese Dateien aus dem Repository, schalte die Verschlüsselung erneut ein und rufe `git_ha_ppens.decrypt_secrets` auf."
     }
   },
   "entity": {

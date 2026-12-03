@@ -189,6 +189,13 @@
       "sops_key_generated": {
         "title": "Fai un backup della nuova chiave age",
         "description": "È stata generata una nuova coppia di chiavi age. **Questa è l’unica volta in cui la chiave segreta viene mostrata.** Salvala in un gestore di password o in un altro luogo sicuro prima di continuare. Senza di essa i segreti cifrati nel tuo repository non possono essere decifrati, per esempio dopo aver reinstallato Home Assistant.\n\nChiave segreta:\n```\n{secret_key}\n```\n\nDestinatario (chiave pubblica):\n```\n{recipient}\n```\n\nInvia per attivare la crittografia con questa chiave."
+      },
+      "sops_replace_secrets": {
+        "title": "Sostituire i segreti cifrati?",
+        "description": "Questi file dei segreti differiscono dalle loro copie cifrate nel repository: `{files}`.\n\nUna volta attivata la cifratura, il commit successivo sostituisce le copie cifrate con questi file locali. Se le copie cifrate sono aggiornate, ad esempio dopo aver installato di nuovo Home Assistant, lascia la casella vuota e sposta questi file fuori dal repository. Poi attiva di nuovo la cifratura e chiama `git_ha_ppens.decrypt_secrets` per ripristinarli dal repository.",
+        "data": {
+          "sops_replace_encrypted": "I file locali sono aggiornati e sostituiscono le copie cifrate"
+        }
       }
     },
     "error": {
@@ -220,12 +227,16 @@
       "sops_not_loaded": "L’integrazione non è caricata. Ricaricala prima di cambiare la chiave age.",
       "sops_rotation_failed": "Non è stato possibile cambiare la chiave age; resta in uso la chiave salvata. Controlla i log.",
       "sops_key_already_stored": "Nel frattempo è stata salvata una chiave age, quindi la chiave generata è stata scartata e non è stato modificato nulla. Controlla le impostazioni e salva di nuovo.",
-      "sops_rotation_with_other_changes": "Cambia la chiave age da sola. Salva le modifiche ai file dei segreti o al percorso di sops prima o dopo il cambio della chiave."
+      "sops_rotation_with_other_changes": "Cambia la chiave age da sola. Salva le modifiche ai file dei segreti o al percorso di sops prima o dopo il cambio della chiave.",
+      "sops_binary_not_found": "Il programma sops non è stato trovato nel PATH. Installa sops sull’host di Home Assistant o inserisci il percorso del programma sops.",
+      "sops_existing_sidecars_need_key": "Il repository contiene già file dei segreti cifrati. Inserisci la chiave segreta age per cui sono stati cifrati; una nuova chiave non può decifrarli.",
+      "sops_key_cannot_decrypt": "Questa chiave age non può decifrare i file dei segreti cifrati nel repository. Inserisci la chiave per cui sono stati cifrati."
     },
     "abort": {
       "restore_preview_missing": "L’anteprima è scaduta. Riavvia il ripristino.",
       "restore_success": "Configurazione ripristinata da `{target_hash}` nel nuovo commit `{restore_hash}`.",
-      "restore_success_push_failed": "Configurazione ripristinata da `{target_hash}` nel commit locale `{restore_hash}`, ma il push non è riuscito. Usa il pulsante Push per riprovare."
+      "restore_success_push_failed": "Configurazione ripristinata da `{target_hash}` nel commit locale `{restore_hash}`, ma il push non è riuscito. Usa il pulsante Push per riprovare.",
+      "sops_replace_not_confirmed": "La cifratura resta disattivata e non è stato modificato nulla. Per ripristinare `{files}` dal repository, sposta questi file fuori dal repository, attiva di nuovo la cifratura e chiama `git_ha_ppens.decrypt_secrets`."
     }
   },
   "entity": {

@@ -192,6 +192,13 @@
       "sops_key_generated": {
         "title": "Sauvegardez votre nouvelle clé age",
         "description": "Une nouvelle paire de clés age a été générée. **La clé secrète n’est affichée qu’une seule fois.** Enregistrez-la dans un gestionnaire de mots de passe ou à un autre endroit sûr avant de continuer. Sans elle, les secrets chiffrés de votre dépôt ne peuvent pas être déchiffrés, par exemple après une réinstallation de Home Assistant.\n\nClé secrète :\n```\n{secret_key}\n```\n\nDestinataire (clé publique) :\n```\n{recipient}\n```\n\nValidez pour activer le chiffrement avec cette clé."
+      },
+      "sops_replace_secrets": {
+        "title": "Remplacer les secrets chiffrés ?",
+        "description": "Ces fichiers de secrets diffèrent de leurs copies chiffrées dans le dépôt : `{files}`.\n\nUne fois le chiffrement activé, le prochain commit remplace les copies chiffrées par ces fichiers locaux. Si les copies chiffrées sont à jour, par exemple après une réinstallation de Home Assistant, laissez la case décochée et déplacez ces fichiers hors du dépôt. Activez ensuite de nouveau le chiffrement et appelez `git_ha_ppens.decrypt_secrets` pour les restaurer depuis le dépôt.",
+        "data": {
+          "sops_replace_encrypted": "Les fichiers locaux sont à jour et remplacent les copies chiffrées"
+        }
       }
     },
     "error": {
@@ -223,12 +230,16 @@
       "sops_not_loaded": "L’intégration n’est pas chargée. Rechargez-la avant de changer la clé age.",
       "sops_rotation_failed": "La clé age n’a pas pu être changée ; la clé enregistrée reste utilisée. Consultez les journaux.",
       "sops_key_already_stored": "Une clé age a été enregistrée entre-temps ; la clé générée a donc été abandonnée et rien n’a été modifié. Vérifiez les paramètres et enregistrez à nouveau.",
-      "sops_rotation_with_other_changes": "Changez la clé age séparément. Enregistrez les modifications des fichiers de secrets ou du chemin de sops avant ou après le changement de clé."
+      "sops_rotation_with_other_changes": "Changez la clé age séparément. Enregistrez les modifications des fichiers de secrets ou du chemin de sops avant ou après le changement de clé.",
+      "sops_binary_not_found": "Le programme sops est introuvable dans le PATH. Installez sops sur l’hôte Home Assistant ou indiquez le chemin du programme sops.",
+      "sops_existing_sidecars_need_key": "Le dépôt contient déjà des fichiers de secrets chiffrés. Saisissez la clé secrète age pour laquelle ils ont été chiffrés ; une nouvelle clé ne peut pas les déchiffrer.",
+      "sops_key_cannot_decrypt": "Cette clé age ne peut pas déchiffrer les fichiers de secrets chiffrés du dépôt. Saisissez la clé pour laquelle ils ont été chiffrés."
     },
     "abort": {
       "restore_preview_missing": "L’aperçu a expiré. Recommencez la restauration.",
       "restore_success": "Configuration restaurée depuis `{target_hash}` dans le nouveau commit `{restore_hash}`.",
-      "restore_success_push_failed": "Configuration restaurée depuis `{target_hash}` dans le commit local `{restore_hash}`, mais le push a échoué. Utilisez le bouton Push pour réessayer."
+      "restore_success_push_failed": "Configuration restaurée depuis `{target_hash}` dans le commit local `{restore_hash}`, mais le push a échoué. Utilisez le bouton Push pour réessayer.",
+      "sops_replace_not_confirmed": "Le chiffrement reste désactivé et rien n’a été modifié. Pour restaurer `{files}` depuis le dépôt, déplacez ces fichiers hors du dépôt, activez de nouveau le chiffrement et appelez `git_ha_ppens.decrypt_secrets`."
     }
   },
   "entity": {

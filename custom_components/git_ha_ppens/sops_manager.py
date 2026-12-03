@@ -20,7 +20,7 @@ import secrets
 import shutil
 import stat
 import tempfile
-from typing import Awaitable, Callable, Final, Mapping, Sequence, TypeVar
+from typing import Awaitable, Callable, Final, Mapping, NamedTuple, Sequence, TypeVar
 
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -438,6 +438,17 @@ async def _run_in_thread_to_completion(func: Callable[[], _T]) -> _T:
     if cancelled is not None:
         raise cancelled
     return result
+
+
+class SidecarCheck(NamedTuple):
+    """What the configured sidecars hold for a key, by plain path."""
+
+    # Every configured secret that has a sidecar
+    sidecars: list[str]
+    # The key cannot decrypt the sidecar
+    undecryptable: list[str]
+    # The plaintext exists and differs from what the sidecar holds
+    differing: list[str]
 
 
 # --- SOPS Manager Class ---
@@ -1470,6 +1481,39 @@ class SopsManager:
             )
             return False
 
+    async def check_sidecars(self) -> SidecarCheck:
+        """Decrypt every configured sidecar and compare it, writing nothing.
+
+        Without a key only the sidecars are listed. A plaintext counts as
+        equal when the hash cache shows it was encrypted from or decrypted
+        to this very sidecar, as on a commit.
+        """
+        pairs = await asyncio.to_thread(self.resolve_encrypted_secret_files)
+        undecryptable: list[str] = []
+        differing: list[str] = []
+        if not self._age_key:
+            return SidecarCheck([plain for _, plain in pairs], [], [])
+        for enc_rel, plain_rel in pairs:
+            try:
+                sidecar, current = await asyncio.to_thread(
+                    lambda enc=enc_rel, plain=plain_rel: (
+                        (self._repo_path / enc).read_bytes(),
+                        _read_if_file(self._repo_path / plain),
+                    )
+                )
+                content = await self._decrypt_content(enc_rel, plain_rel)
+            except (OSError, SopsError) as err:
+                _LOGGER.debug("Could not decrypt '%s': %s", enc_rel, err)
+                undecryptable.append(plain_rel)
+                continue
+            if (
+                current is not None
+                and current != content
+                and not self._cached_match(plain_rel, current, sidecar)
+            ):
+                differing.append(plain_rel)
+        return SidecarCheck([plain for _, plain in pairs], undecryptable, differing)
+
     async def decrypt_file(
         self,
         enc_relative_path: str,
@@ -2102,7 +2146,8 @@ class SopsManager:
             raise SopsDecryptionError(
                 "Not decrypting: these secret files hold changes that are not "
                 f"encrypted yet: {', '.join(repr(rel) for rel in edited)}. "
-                "Encrypt or discard the changes first.",
+                "Encrypt them to keep the changes, or move them away to "
+                "restore them from their encrypted copies.",
                 files=edited,
             )
 

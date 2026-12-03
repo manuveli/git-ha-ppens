@@ -189,6 +189,13 @@
       "sops_key_generated": {
         "title": "Yeni age anahtarınızı yedekleyin",
         "description": "Yeni bir age anahtar çifti oluşturuldu. **Gizli anahtar yalnızca bu seferlik gösterilir.** Devam etmeden önce bir parola yöneticisine veya başka güvenli bir yere kaydedin. Bu anahtar olmadan deponuzdaki şifreli gizli bilgilerin şifresi çözülemez, örneğin Home Assistant'ı yeniden kurduktan sonra.\n\nGizli anahtar:\n```\n{secret_key}\n```\n\nAlıcı (açık anahtar):\n```\n{recipient}\n```\n\nŞifrelemeyi bu anahtarla açmak için gönderin."
+      },
+      "sops_replace_secrets": {
+        "title": "Şifrelenmiş gizli bilgiler değiştirilsin mi?",
+        "description": "Bu gizli bilgi dosyaları depodaki şifrelenmiş kopyalarından farklı: `{files}`.\n\nŞifreleme açıldığında, sonraki commit şifrelenmiş kopyaları bu yerel dosyalarla değiştirir. Şifrelenmiş kopyalar güncelse, örneğin Home Assistant'ı yeniden kurduktan sonra, kutuyu işaretlemeyin ve bu dosyaları deponun dışına taşıyın. Ardından şifrelemeyi yeniden açın ve onları depodan geri yüklemek için `git_ha_ppens.decrypt_secrets` çağırın.",
+        "data": {
+          "sops_replace_encrypted": "Yerel dosyalar güncel ve şifrelenmiş kopyaların yerini alır"
+        }
       }
     },
     "error": {
@@ -220,12 +227,16 @@
       "sops_not_loaded": "Entegrasyon yüklü değil. age anahtarını değiştirmeden önce yeniden yükleyin.",
       "sops_rotation_failed": "age anahtarı değiştirilemedi; kayıtlı anahtar kullanılmaya devam ediyor. Günlükleri kontrol edin.",
       "sops_key_already_stored": "Bu arada bir age anahtarı kaydedildi; bu nedenle oluşturulan anahtar atıldı ve hiçbir şey değiştirilmedi. Ayarları gözden geçirip yeniden kaydedin.",
-      "sops_rotation_with_other_changes": "age anahtarını tek başına değiştirin. Gizli bilgi dosyalarındaki veya sops yolundaki değişiklikleri anahtar değişikliğinden önce ya da sonra kaydedin."
+      "sops_rotation_with_other_changes": "age anahtarını tek başına değiştirin. Gizli bilgi dosyalarındaki veya sops yolundaki değişiklikleri anahtar değişikliğinden önce ya da sonra kaydedin.",
+      "sops_binary_not_found": "sops programı PATH içinde bulunamadı. sops'u Home Assistant ana bilgisayarına kurun veya sops programının yolunu girin.",
+      "sops_existing_sidecars_need_key": "Depo zaten şifrelenmiş gizli bilgi dosyaları içeriyor. Bunların şifrelendiği age gizli anahtarını girin; yeni bir anahtar bunları çözemez.",
+      "sops_key_cannot_decrypt": "Bu age anahtarı depodaki şifrelenmiş gizli bilgi dosyalarını çözemiyor. Bunların şifrelendiği anahtarı girin."
     },
     "abort": {
       "restore_preview_missing": "Önizlemenin süresi doldu. Geri yüklemeyi yeniden başlatın.",
       "restore_success": "Yapılandırma `{target_hash}` kaynağından yeni `{restore_hash}` commitinde geri yüklendi.",
-      "restore_success_push_failed": "Yapılandırma `{target_hash}` kaynağından yerel `{restore_hash}` commitinde geri yüklendi, ancak push başarısız oldu. Yeniden denemek için Push düğmesini kullanın."
+      "restore_success_push_failed": "Yapılandırma `{target_hash}` kaynağından yerel `{restore_hash}` commitinde geri yüklendi, ancak push başarısız oldu. Yeniden denemek için Push düğmesini kullanın.",
+      "sops_replace_not_confirmed": "Şifreleme kapalı kalıyor ve hiçbir şey değiştirilmedi. `{files}` dosyalarını depodan geri yüklemek için bu dosyaları deponun dışına taşıyın, şifrelemeyi yeniden açın ve `git_ha_ppens.decrypt_secrets` çağırın."
     }
   },
   "entity": {
