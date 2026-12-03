@@ -243,6 +243,11 @@ def age_secret_to_recipient(secret_key: str) -> str:
 # --- SOPS Binary Discovery ---
 
 
+def _is_executable_file(path: Path) -> bool:
+    """Return whether path is a file the current user may execute."""
+    return path.is_file() and os.access(path, os.X_OK)
+
+
 def find_sops_binary(custom_path: str = "") -> Path:
     """Locate the SOPS executable at the configured path or on PATH.
 
@@ -481,7 +486,7 @@ class SopsManager:
     async def get_binary_path(self) -> Path:
         """Get or discover the SOPS binary path."""
         if self._cached_binary_path and await asyncio.to_thread(
-            self._cached_binary_path.is_file
+            _is_executable_file, self._cached_binary_path
         ):
             return self._cached_binary_path
 

@@ -142,6 +142,7 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
         self._maintenance_running = False
         # Entities cannot await SopsManager.is_ready, so each poll caches it.
         self._sops_status: str | None = None
+        self._sops_check_failing = False
 
         self._last_fetch_time: datetime | None = None
         self._last_pull_time: datetime | None = None
@@ -202,14 +203,18 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
             await sops_manager.get_binary_path()
             ready = await sops_manager.is_ready()
         except SopsBinaryNotFoundError:
-            self._sops_status = SOPS_STATUS_SOPS_NOT_FOUND
+            status = SOPS_STATUS_SOPS_NOT_FOUND
         except Exception as err:  # noqa: BLE001 - the poll must go on
-            _LOGGER.warning("Could not check whether SOPS is ready: %s", err)
+            # A lasting failure is reported once, not on every poll.
+            log = _LOGGER.debug if self._sops_check_failing else _LOGGER.warning
+            log("Could not check whether SOPS is ready: %s", err)
+            self._sops_check_failing = True
             self._sops_status = None
+            return
         else:
-            self._sops_status = (
-                SOPS_STATUS_READY if ready else SOPS_STATUS_KEY_MISSING
-            )
+            status = SOPS_STATUS_READY if ready else SOPS_STATUS_KEY_MISSING
+        self._sops_status = status
+        self._sops_check_failing = False
 
     def _apply_repository_metrics(self, metrics: RepositoryMetrics) -> None:
         """Store fresh metrics, update the repair, and notify entities."""
