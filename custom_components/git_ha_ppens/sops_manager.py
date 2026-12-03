@@ -279,20 +279,6 @@ _AMBIENT_AGE_KEY_VARIABLES: Final = (
     "SOPS_AGE_SSH_PRIVATE_KEY_FILE",
     "SOPS_AGE_SSH_PRIVATE_KEY_CMD",
 )
-_empty_home: str | None = None
-
-
-def _empty_sops_home() -> str:
-    """Return a private empty directory to use as sops' home.
-
-    sops also reads keys.txt from the user's configuration directory and SSH
-    keys from ~/.ssh, which would let a key other than the configured one
-    decrypt.
-    """
-    global _empty_home
-    if _empty_home is None or not os.path.isdir(_empty_home):
-        _empty_home = tempfile.mkdtemp(prefix="git_ha_ppens_sops_home_")
-    return _empty_home
 
 
 class _SecretLoader(yaml.SafeLoader):
@@ -495,7 +481,18 @@ class SopsManager:
         through identical process handling and error reporting.
         """
         cmd = [str(bin_path), *args]
-        home = await asyncio.to_thread(_empty_sops_home)
+        # sops also reads keys.txt from the user's configuration directory and
+        # SSH keys from ~/.ssh, which would let another key decrypt. Each run
+        # gets a new empty home, so nothing can be placed there beforehand.
+        try:
+            home_dir = await asyncio.to_thread(
+                tempfile.TemporaryDirectory, prefix="git_ha_ppens_sops_home_"
+            )
+        except OSError as err:
+            raise SopsError(
+                f"Failed to create an empty home directory for SOPS: {err}"
+            ) from err
+        home = home_dir.name
         env = {
             **{
                 name: value
@@ -520,6 +517,8 @@ class SopsManager:
             stdout_bytes, stderr_bytes = await process.communicate()
         except OSError as err:
             raise SopsError(f"Failed to execute SOPS binary: {err}") from err
+        finally:
+            await asyncio.to_thread(home_dir.cleanup)
 
         if process.returncode != 0:
             # stdout may be decrypted content and is never reported.
