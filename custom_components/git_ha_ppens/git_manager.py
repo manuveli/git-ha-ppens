@@ -1769,7 +1769,8 @@ class GitManager:
             ):
                 await self._run_git("merge", "--abort", check=False)
             if head and await self.get_head_sha() != head:
-                await self.reset_hard(head)
+                # --keep leaves edits to files the merge did not touch.
+                await self._run_git("reset", "--keep", head)
         except GitError as err:
             _LOGGER.error("Could not roll back the merge to %s: %s", head[:8], err)
         await self._restore_plain_secrets_after_failure(merged)
@@ -2205,9 +2206,9 @@ class GitManager:
         anything fails after the merge, HEAD and the plaintext secrets are
         both rolled back. A secret saved during the pull is kept; if the merge
         changes it too, the pull fails with SecretsError.
-        As without SOPS, rolling back a merge with backup=False hard-resets
-        and so discards uncommitted edits to tracked files; plaintext secret
-        edits are restored.
+        Such a rollback keeps uncommitted edits to files the merge did not
+        change. As without SOPS, a failed validation with backup=False
+        hard-resets and so discards them; plaintext secret edits are restored.
 
         Raises:
             PreDeployCheckError: If validation fails (after rolling back).
