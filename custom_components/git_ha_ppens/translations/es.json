@@ -368,6 +368,29 @@
     "commit_signing_failed": {
       "title": "No se pueden firmar los commits",
       "description": "La firma de commits está activada, pero no se pudo firmar un commit. Con la firma activada, git-ha-ppens nunca crea commits sin firmar, por lo que los cambios de configuración permanecen sin confirmar en el directorio de trabajo hasta que se solucione.\n\nError: `{error}`\n\n1. Comprueba que la clave de firma exista en la ruta configurada, que Home Assistant pueda leerla y que no tenga frase de contraseña.\n2. Corrige la clave en **Ajustes → Dispositivos y servicios → git-ha-ppens → Configurar → Firma de commits** o desactiva allí la firma.\n3. Esta reparación desaparecerá tras el siguiente commit firmado correctamente."
+    },
+    "tracked_plaintext_secret": {
+      "title": "Git sigue secretos en texto plano",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Dejar de seguir secretos en texto plano",
+            "description": "El cifrado SOPS está activado, pero Git todavía sigue estos archivos de secretos en texto plano: `{paths}`. No se confirma ni se descarga nada hasta que dejen de seguirse.\n\nAl enviar esta reparación se eliminan del índice de Git y se confirman todos los cambios pendientes junto con sus copias cifradas.\n\n- Los archivos permanecen en este equipo.\n- Otros clones de este repositorio eliminarán estos archivos en su siguiente pull, salvo que usen esta versión de git-ha-ppens con SOPS activado. Haz antes una copia de seguridad de los archivos allí.\n- Los valores antiguos permanecen en el historial de Git. Cambia estos secretos (contraseñas, tokens, claves) allí donde se usen.",
+            "data": {
+              "confirm_untrack_secrets": "Entiendo que los valores antiguos permanecen en el historial de Git y que otros clones pueden eliminar estos archivos"
+            }
+          }
+        },
+        "error": {
+          "confirm_required": "Confirma las consecuencias antes de continuar.",
+          "untrack_failed": "No se pudieron dejar de seguir los archivos o falló el commit. Revisa los registros de Home Assistant e inténtalo de nuevo."
+        },
+        "abort": {
+          "integration_not_loaded": "git-ha-ppens no está cargado para esta entrada. Recarga la integración e inténtalo de nuevo.",
+          "sops_disabled": "El cifrado SOPS ya no está activado para esta entrada.",
+          "no_tracked_secrets": "Ya no se sigue ningún archivo de secretos en texto plano."
+        }
+      }
     }
   },
   "services": {

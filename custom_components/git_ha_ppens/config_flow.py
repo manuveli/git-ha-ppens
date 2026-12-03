@@ -485,7 +485,10 @@ class GitHaPpensOptionsFlow(OptionsFlow):
             return await self._async_show_restore_source_error(
                 "dirty_working_tree"
             )
-        except InvalidRestoreTargetError:
+        except InvalidRestoreTargetError as err:
+            # The form cannot name the plaintext secrets that refused it.
+            if manager.sops_enabled:
+                _LOGGER.warning("Restore target refused: %s", err)
             return await self._async_show_restore_source_error(
                 "invalid_restore_target"
             )
@@ -614,7 +617,10 @@ class GitHaPpensOptionsFlow(OptionsFlow):
             return await self._async_show_restore_source_error(
                 "stale_restore_preview"
             )
-        except InvalidRestoreTargetError:
+        except InvalidRestoreTargetError as err:
+            # The form cannot name the plaintext secrets that refused it.
+            if coordinator.git_manager.sops_enabled:
+                _LOGGER.warning("Restore target refused: %s", err)
             return await self._async_show_restore_source_error(
                 "invalid_restore_target"
             )

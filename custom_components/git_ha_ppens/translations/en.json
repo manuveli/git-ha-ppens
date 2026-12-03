@@ -377,6 +377,29 @@
     "commit_signing_failed": {
       "title": "Commits cannot be signed",
       "description": "Commit signing is enabled, but a commit could not be signed. git-ha-ppens never creates unsigned commits while signing is on, so configuration changes stay uncommitted in the working tree until this is fixed.\n\nError: `{error}`\n\n1. Check that the signing key exists at the configured path, is readable by Home Assistant and has no passphrase.\n2. Correct the key under **Settings → Devices & services → git-ha-ppens → Configure → Commit signing**, or turn commit signing off there.\n3. This repair disappears after the next successfully signed commit."
+    },
+    "tracked_plaintext_secret": {
+      "title": "Plaintext secrets are tracked by Git",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Stop tracking plaintext secrets",
+            "description": "SOPS encryption is enabled, but Git still tracks these secret files in plaintext: `{paths}`. Nothing is committed or pulled until they are no longer tracked.\n\nSubmitting this repair removes them from the Git index and commits all pending changes together with their encrypted copies.\n\n- The files stay on this machine.\n- Other clones of this repository delete these files at their next pull, unless they run this version of git-ha-ppens with SOPS enabled. Back up the files there first.\n- The old values remain in the Git history. Change these secrets (passwords, tokens, keys) wherever they are used.",
+            "data": {
+              "confirm_untrack_secrets": "I understand that the old values remain in the Git history and that other clones may delete these files"
+            }
+          }
+        },
+        "error": {
+          "confirm_required": "Confirm the consequences before continuing.",
+          "untrack_failed": "The files could not be untracked or the commit failed. Review the Home Assistant logs and try again."
+        },
+        "abort": {
+          "integration_not_loaded": "git-ha-ppens is not loaded for this entry. Reload the integration and try again.",
+          "sops_disabled": "SOPS encryption is no longer enabled for this entry.",
+          "no_tracked_secrets": "No plaintext secret files are tracked anymore."
+        }
+      }
     }
   },
   "services": {

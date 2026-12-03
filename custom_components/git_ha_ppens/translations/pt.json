@@ -365,6 +365,29 @@
     "commit_signing_failed": {
       "title": "Não é possível assinar commits",
       "description": "A assinatura de commits está ativa, mas não foi possível assinar um commit. Com a assinatura ativa, o git-ha-ppens nunca cria commits não assinados, pelo que as alterações de configuração permanecem por confirmar no diretório de trabalho até o problema ser resolvido.\n\nErro: `{error}`\n\n1. Verifica se a chave de assinatura existe no caminho configurado, se pode ser lida pelo Home Assistant e se não tem frase-passe.\n2. Corrige a chave em **Definições → Dispositivos e serviços → git-ha-ppens → Configurar → Assinatura de commits** ou desativa aí a assinatura.\n3. Esta reparação desaparece após o próximo commit assinado com sucesso."
+    },
+    "tracked_plaintext_secret": {
+      "title": "O Git está a seguir segredos em texto simples",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Deixar de seguir segredos em texto simples",
+            "description": "A encriptação SOPS está ativa, mas o Git ainda segue estes ficheiros de segredos em texto simples: `{paths}`. Nada é confirmado nem obtido com pull enquanto continuarem a ser seguidos.\n\nAo submeter esta reparação, são removidos do índice do Git e todas as alterações pendentes são confirmadas juntamente com as respetivas cópias encriptadas.\n\n- Os ficheiros permanecem nesta máquina.\n- Outros clones deste repositório eliminam estes ficheiros no próximo pull, a menos que executem esta versão do git-ha-ppens com o SOPS ativo. Faz primeiro uma cópia de segurança dos ficheiros nesses clones.\n- Os valores antigos permanecem no histórico do Git. Altera estes segredos (palavras-passe, tokens, chaves) em todos os locais onde são usados.",
+            "data": {
+              "confirm_untrack_secrets": "Compreendo que os valores antigos permanecem no histórico do Git e que outros clones podem eliminar estes ficheiros"
+            }
+          }
+        },
+        "error": {
+          "confirm_required": "Confirma as consequências antes de continuar.",
+          "untrack_failed": "Não foi possível deixar de seguir os ficheiros ou o commit falhou. Verifica os registos do Home Assistant e tenta novamente."
+        },
+        "abort": {
+          "integration_not_loaded": "O git-ha-ppens não está carregado para esta entrada. Recarrega a integração e tenta novamente.",
+          "sops_disabled": "A encriptação SOPS já não está ativa para esta entrada.",
+          "no_tracked_secrets": "Já não é seguido nenhum ficheiro de segredos em texto simples."
+        }
+      }
     }
   },
   "services": {
