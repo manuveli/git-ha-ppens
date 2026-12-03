@@ -1482,6 +1482,17 @@ class SopsManager:
                 ) and await self._sidecar_moved(plain_rel, enc_rel, sidecar):
                     await self.decrypt_file(enc_rel, plain_rel, expected=plain)
 
+    async def prefer_plaintext(self, plain_relative_paths: Sequence[str]) -> None:
+        """Let these plaintexts replace their sidecars on the next encryption.
+
+        Forgets what was last in sync, so a sidecar that changed since then no
+        longer counts as the newer side. For files the user confirmed.
+        """
+        async with self._encryption_lock:
+            for plain_rel in plain_relative_paths:
+                self._hashes.pop(plain_rel, None)
+            await self._save_hashes()
+
     def sync_state(self) -> dict[str, dict[str, str | None]]:
         """Return a snapshot of what was last in sync, for a rollback."""
         return {rel: dict(entry) for rel, entry in self._hashes.items()}

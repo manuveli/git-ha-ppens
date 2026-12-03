@@ -92,6 +92,7 @@ from .sops_manager import (
     SopsBinaryNotFoundError,
     SopsConfigError,
     SopsError,
+    SopsManager,
     age_secret_to_recipient,
     find_sops_binary,
     generate_age_keypair,
@@ -481,10 +482,10 @@ class GitHaPpensOptionsFlow(OptionsFlow):
             return await self._async_rotate_sops_key(values, user_input)
         return await self._async_store_sops(values, user_input)
 
-    async def _async_check_sidecars(
+    async def _async_new_sops_manager(
         self, values: dict[str, Any], secret_key: str
-    ) -> SidecarCheck:
-        """Check the configured sidecars with a key; no file is written."""
+    ) -> SopsManager:
+        """Return a manager for settings that are not stored yet."""
         sops_manager = await async_create_sops_manager(
             self.hass,
             {
@@ -495,6 +496,13 @@ class GitHaPpensOptionsFlow(OptionsFlow):
             },
         )
         assert sops_manager is not None  # values enable SOPS
+        return sops_manager
+
+    async def _async_check_sidecars(
+        self, values: dict[str, Any], secret_key: str
+    ) -> SidecarCheck:
+        """Check the configured sidecars with a key; no file is written."""
+        sops_manager = await self._async_new_sops_manager(values, secret_key)
         return await sops_manager.check_sidecars()
 
     async def _async_enable_sops(
@@ -596,6 +604,11 @@ class GitHaPpensOptionsFlow(OptionsFlow):
             return self._async_ask_sops_replacement(
                 values, self._pending_sops_input, check
             )
+        # Before storing: the reload reads what was last in sync.
+        sops_manager = await self._async_new_sops_manager(
+            values, values[CONF_SOPS_AGE_KEY]
+        )
+        await sops_manager.prefer_plaintext(check.differing)
         return await self._async_store_sops(values, self._pending_sops_input)
 
     async def _async_validate_sops(
@@ -771,16 +784,7 @@ class GitHaPpensOptionsFlow(OptionsFlow):
 
         coordinator = self._sops_coordinator()
         if coordinator is None:
-            sops_manager = await async_create_sops_manager(
-                self.hass,
-                {
-                    **self._config_entry.data,
-                    **values,
-                    CONF_SOPS_AGE_KEY: stored_key,
-                    CONF_SOPS_AGE_RECIPIENT: "",
-                },
-            )
-            assert sops_manager is not None  # values enable SOPS
+            sops_manager = await self._async_new_sops_manager(values, stored_key)
             lock = contextlib.nullcontext()
         else:
             # The revocation uses the patterns and binary of the running manager.
