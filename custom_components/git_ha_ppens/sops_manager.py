@@ -271,6 +271,88 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
     return re.compile("".join(out) + r"\Z", re.IGNORECASE)
 
 
+class _SecretLoader(yaml.SafeLoader):
+    """SafeLoader that keeps custom tags such as !include as part of a value."""
+
+
+def _construct_tagged(
+    loader: _SecretLoader, tag: str, node: yaml.Node
+) -> tuple[str, object]:
+    if isinstance(node, yaml.MappingNode):
+        return tag, loader.construct_mapping(node, deep=True)
+    if isinstance(node, yaml.SequenceNode):
+        return tag, loader.construct_sequence(node, deep=True)
+    return tag, loader.construct_scalar(node)
+
+
+_SecretLoader.add_multi_constructor("!", _construct_tagged)
+
+
+def _typed(value: object) -> object:
+    """Return a form of parsed data in which equality also compares types."""
+    if isinstance(value, dict):
+        return {_typed(key): _typed(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return tuple(_typed(item) for item in value)
+    return type(value).__name__, repr(value)
+
+
+def _parse_secret(content: bytes, content_type: str) -> object:
+    """Parse a YAML or JSON secret for comparison.
+
+    Raises:
+        SopsEncryptionError: If it cannot be parsed. The parser's own message
+            is dropped because it quotes the content.
+    """
+    try:
+        if content_type == "json":
+            return _typed(json.loads(content))
+        # A subclass of SafeLoader: no arbitrary objects are constructed.
+        return _typed(yaml.load(content, Loader=_SecretLoader))
+    except (yaml.YAMLError, ValueError, TypeError) as err:
+        raise SopsEncryptionError("the file could not be parsed") from err
+
+
+def _readable_entry(sidecar: bytes, envelope_type: str) -> str | None:
+    """Return what a sidecar leaves unencrypted, or None if nothing.
+
+    SOPS keeps empty strings and nulls as they are; they hold no secret.
+    Only key names are returned, never values.
+    """
+    if envelope_type == "json":
+        document = json.loads(sidecar)
+    else:
+        for line in sidecar.decode("utf-8").splitlines():
+            if line.startswith("sops:"):
+                break
+            comment = line.strip()
+            if comment.startswith("#") and not comment.startswith(("#ENC[", "# ENC[")):
+                if comment != "#":
+                    return "a comment"
+        document = yaml.safe_load(sidecar)
+
+    def _search(value: object, path: str) -> str | None:
+        if isinstance(value, dict):
+            items = value.items()
+        elif isinstance(value, list):
+            items = enumerate(value)
+        elif value is None or (
+            isinstance(value, str) and (value == "" or value.startswith("ENC["))
+        ):
+            return None
+        else:
+            return path or "the content"
+        for key, item in items:
+            found = _search(item, f"{path}.{key}" if path else str(key))
+            if found is not None:
+                return found
+        return None
+
+    if isinstance(document, dict):
+        document = {key: value for key, value in document.items() if key != "sops"}
+    return _search(document, "")
+
+
 def _git_blob_id(content: bytes) -> str:
     """Return the object ID Git gives a file with this content (SHA-1 repos)."""
     header = b"blob %d\0" % len(content)
@@ -1121,14 +1203,15 @@ class SopsManager:
         args.extend(["--output", str(temp_enc), str(plain_file)])
 
         def _install_sidecar() -> bytes:
-            if not temp_enc.is_file():
-                raise SopsEncryptionError(f"SOPS did not produce output at {temp_enc}")
             new_sidecar = temp_enc.read_bytes()
             temp_enc.replace(enc_file)
             return new_sidecar
 
         try:
             await self._run_sops_cmd(bin_path, *args)
+            await self._verify_new_sidecar(
+                temp_enc, envelope_type, content_type, content_bytes
+            )
             new_sidecar = await _run_in_thread_to_completion(_install_sidecar)
         except Exception as err:
             await asyncio.to_thread(_remove_temp_file, temp_enc)
@@ -1139,6 +1222,56 @@ class SopsManager:
         await self._record_hashes(plain_relative_path, content_bytes, new_sidecar)
         _LOGGER.info("Encrypted %s -> %s", plain_relative_path, target_rel)
         return True
+
+    async def _verify_new_sidecar(
+        self,
+        sidecar_file: Path,
+        envelope_type: str,
+        content_type: str,
+        content: bytes,
+    ) -> None:
+        """Refuse a sidecar that exposes a value or would change one.
+
+        SOPS leaves values readable where .sops.yaml or a key name says so,
+        and rewrites some YAML values and tags. The comparison needs the
+        secret key, so without one only the exposure is checked.
+
+        Raises:
+            SopsEncryptionError: If the sidecar must not be installed.
+        """
+        if not await asyncio.to_thread(sidecar_file.is_file):
+            raise SopsEncryptionError(f"SOPS did not produce output at {sidecar_file}")
+        sidecar = await asyncio.to_thread(sidecar_file.read_bytes)
+        readable = await asyncio.to_thread(_readable_entry, sidecar, envelope_type)
+        if readable is not None:
+            raise SopsEncryptionError(
+                f"{readable} would stay unencrypted. Remove the setting in "
+                ".sops.yaml or the key suffix that excludes it from encryption."
+            )
+
+        if content_type not in ("yaml", "json") or not self._age_key:
+            return
+        try:
+            decrypted = await self._run_sops_cmd_bytes(
+                await self.get_binary_path(),
+                "--decrypt",
+                "--input-type", envelope_type,
+                "--output-type", content_type,
+                str(sidecar_file),
+            )
+        except SopsError as err:
+            raise SopsEncryptionError(
+                "the configured age key cannot decrypt the result, so it could "
+                f"never be restored. Check the recipients in .sops.yaml: {err}"
+            ) from err
+        before = await asyncio.to_thread(_parse_secret, content, content_type)
+        after = await asyncio.to_thread(_parse_secret, decrypted, content_type)
+        if before != after:
+            raise SopsEncryptionError(
+                "values would change when decrypted. Quote dates, times, large "
+                "numbers and words such as yes or off; tags such as !include "
+                "and !env_var are not supported."
+            )
 
     async def _is_empty_yaml(self, plain_relative_path: str, content: bytes) -> bool:
         """Return whether a YAML secret is empty or holds only comments."""
