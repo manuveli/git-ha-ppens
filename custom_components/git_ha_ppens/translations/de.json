@@ -250,7 +250,8 @@
       "sops_rotation_with_other_changes": "Ändere den age-Schlüssel für sich allein. Speichere Änderungen an den Secret-Dateien oder am sops-Pfad vor oder nach dem Schlüsselwechsel.",
       "sops_binary_not_found": "Das Programm sops wurde im PATH nicht gefunden. Installiere sops auf dem Home-Assistant-Host oder gib den Pfad zum Programm sops an.",
       "sops_existing_sidecars_need_key": "Das Repository enthält bereits verschlüsselte Secret-Dateien. Gib den geheimen age-Schlüssel ein, für den sie verschlüsselt wurden; ein neuer Schlüssel kann sie nicht entschlüsseln.",
-      "sops_key_cannot_decrypt": "Dieser age-Schlüssel kann die verschlüsselten Secret-Dateien im Repository nicht entschlüsseln. Gib den Schlüssel ein, für den sie verschlüsselt wurden."
+      "sops_key_cannot_decrypt": "Dieser age-Schlüssel kann die verschlüsselten Secret-Dateien im Repository nicht entschlüsseln. Gib den Schlüssel ein, für den sie verschlüsselt wurden.",
+      "sops_settings_changed": "Die SOPS-Einstellungen wurden inzwischen geändert, deshalb wurde nichts gespeichert. Prüfe die Einstellungen und speichere erneut."
     },
     "abort": {
       "restore_preview_missing": "Die Vorschau ist abgelaufen. Starte die Wiederherstellung erneut.",

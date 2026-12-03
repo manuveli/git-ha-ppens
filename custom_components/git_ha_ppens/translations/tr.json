@@ -230,7 +230,8 @@
       "sops_rotation_with_other_changes": "age anahtarını tek başına değiştirin. Gizli bilgi dosyalarındaki veya sops yolundaki değişiklikleri anahtar değişikliğinden önce ya da sonra kaydedin.",
       "sops_binary_not_found": "sops programı PATH içinde bulunamadı. sops'u Home Assistant ana bilgisayarına kurun veya sops programının yolunu girin.",
       "sops_existing_sidecars_need_key": "Depo zaten şifrelenmiş gizli bilgi dosyaları içeriyor. Bunların şifrelendiği age gizli anahtarını girin; yeni bir anahtar bunları çözemez.",
-      "sops_key_cannot_decrypt": "Bu age anahtarı depodaki şifrelenmiş gizli bilgi dosyalarını çözemiyor. Bunların şifrelendiği anahtarı girin."
+      "sops_key_cannot_decrypt": "Bu age anahtarı depodaki şifrelenmiş gizli bilgi dosyalarını çözemiyor. Bunların şifrelendiği anahtarı girin.",
+      "sops_settings_changed": "SOPS ayarları bu arada değiştirildi, bu yüzden hiçbir şey kaydedilmedi. Ayarları gözden geçirip yeniden kaydedin."
     },
     "abort": {
       "restore_preview_missing": "Önizlemenin süresi doldu. Geri yüklemeyi yeniden başlatın.",

@@ -230,7 +230,8 @@
       "sops_rotation_with_other_changes": "Muda a chave age isoladamente. Guarda as alterações aos ficheiros de segredos ou ao caminho do sops antes ou depois de mudar a chave.",
       "sops_binary_not_found": "O programa sops não foi encontrado no PATH. Instala o sops no anfitrião do Home Assistant ou introduz o caminho para o programa sops.",
       "sops_existing_sidecars_need_key": "O repositório já contém ficheiros de segredos encriptados. Introduz a chave secreta age para a qual foram encriptados; uma chave nova não os consegue desencriptar.",
-      "sops_key_cannot_decrypt": "Esta chave age não consegue desencriptar os ficheiros de segredos encriptados do repositório. Introduz a chave para a qual foram encriptados."
+      "sops_key_cannot_decrypt": "Esta chave age não consegue desencriptar os ficheiros de segredos encriptados do repositório. Introduz a chave para a qual foram encriptados.",
+      "sops_settings_changed": "As definições do SOPS foram alteradas entretanto, por isso nada foi guardado. Revê as definições e guarda novamente."
     },
     "abort": {
       "restore_preview_missing": "A pré-visualização expirou. Inicia novamente a restauração.",

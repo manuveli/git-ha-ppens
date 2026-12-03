@@ -242,7 +242,8 @@
       "sops_rotation_with_other_changes": "Change the age key on its own. Save changes to the secret files or the sops path before or after changing the key.",
       "sops_binary_not_found": "The sops program was not found on the PATH. Install sops on the Home Assistant host or enter the path to the sops program.",
       "sops_existing_sidecars_need_key": "The repository already holds encrypted secret files. Enter the age secret key they were encrypted for; a new key cannot decrypt them.",
-      "sops_key_cannot_decrypt": "This age key cannot decrypt the encrypted secret files in the repository. Enter the key they were encrypted for."
+      "sops_key_cannot_decrypt": "This age key cannot decrypt the encrypted secret files in the repository. Enter the key they were encrypted for.",
+      "sops_settings_changed": "The SOPS settings were changed meanwhile, so nothing was saved. Review the settings and save again."
     },
     "abort": {
       "restore_preview_missing": "The restore preview expired. Start the restore flow again.",

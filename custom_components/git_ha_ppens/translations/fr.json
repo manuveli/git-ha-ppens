@@ -233,7 +233,8 @@
       "sops_rotation_with_other_changes": "Changez la clé age séparément. Enregistrez les modifications des fichiers de secrets ou du chemin de sops avant ou après le changement de clé.",
       "sops_binary_not_found": "Le programme sops est introuvable dans le PATH. Installez sops sur l’hôte Home Assistant ou indiquez le chemin du programme sops.",
       "sops_existing_sidecars_need_key": "Le dépôt contient déjà des fichiers de secrets chiffrés. Saisissez la clé secrète age pour laquelle ils ont été chiffrés ; une nouvelle clé ne peut pas les déchiffrer.",
-      "sops_key_cannot_decrypt": "Cette clé age ne peut pas déchiffrer les fichiers de secrets chiffrés du dépôt. Saisissez la clé pour laquelle ils ont été chiffrés."
+      "sops_key_cannot_decrypt": "Cette clé age ne peut pas déchiffrer les fichiers de secrets chiffrés du dépôt. Saisissez la clé pour laquelle ils ont été chiffrés.",
+      "sops_settings_changed": "Les paramètres SOPS ont été modifiés entre-temps, rien n’a donc été enregistré. Vérifiez les paramètres et enregistrez de nouveau."
     },
     "abort": {
       "restore_preview_missing": "L’aperçu a expiré. Recommencez la restauration.",

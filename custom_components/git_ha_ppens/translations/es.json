@@ -233,7 +233,8 @@
       "sops_rotation_with_other_changes": "Cambia la clave age por separado. Guarda los cambios en los archivos de secretos o en la ruta de sops antes o después de cambiar la clave.",
       "sops_binary_not_found": "No se encontró el programa sops en el PATH. Instala sops en el host de Home Assistant o introduce la ruta al programa sops.",
       "sops_existing_sidecars_need_key": "El repositorio ya contiene archivos de secretos cifrados. Introduce la clave secreta age para la que se cifraron; una clave nueva no puede descifrarlos.",
-      "sops_key_cannot_decrypt": "Esta clave age no puede descifrar los archivos de secretos cifrados del repositorio. Introduce la clave para la que se cifraron."
+      "sops_key_cannot_decrypt": "Esta clave age no puede descifrar los archivos de secretos cifrados del repositorio. Introduce la clave para la que se cifraron.",
+      "sops_settings_changed": "La configuración de SOPS se cambió mientras tanto, así que no se guardó nada. Revisa la configuración y guarda de nuevo."
     },
     "abort": {
       "restore_preview_missing": "La vista previa caducó. Inicia de nuevo el proceso.",
