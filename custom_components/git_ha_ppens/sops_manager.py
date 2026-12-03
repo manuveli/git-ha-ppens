@@ -34,6 +34,9 @@ _LOGGER = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
 
+# decrypt_file() without an expectation about the plaintext
+_ANY_CONTENT: Final = object()
+
 
 # BIP173 Bech32 character set
 _BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
@@ -1184,9 +1187,11 @@ class SopsManager:
                         f"'{target_rel}' both changed since they were last in sync. "
                         "Nothing was overwritten. To keep the local file, delete "
                         f"'{target_rel}'. To keep the encrypted copy, delete "
-                        f"'{plain_relative_path}' and pull."
+                        f"'{plain_relative_path}' and commit again."
                     )
-                await self.decrypt_file(target_rel, plain_relative_path)
+                await self.decrypt_file(
+                    target_rel, plain_relative_path, expected=content_bytes
+                )
                 return False
 
         temp_enc = await asyncio.to_thread(self._temp_path, enc_file.name)
@@ -1299,8 +1304,9 @@ class SopsManager:
         if before != after:
             raise SopsEncryptionError(
                 "values would change when decrypted. Quote dates, times, large "
-                "numbers and words such as yes or off; tags such as !include "
-                "and !env_var are not supported."
+                "numbers and words such as yes or off, and write numbers "
+                "without needless decimals (400 instead of 400.0). Tags such "
+                "as !include and !env_var are not supported."
             )
 
     async def _is_empty_yaml(self, plain_relative_path: str, content: bytes) -> bool:
@@ -1376,7 +1382,18 @@ class SopsManager:
                 if (
                     plain is None or self._plain_unchanged(plain_rel, plain)
                 ) and await self._sidecar_moved(plain_rel, enc_rel, sidecar):
-                    await self.decrypt_file(enc_rel, plain_rel)
+                    await self.decrypt_file(enc_rel, plain_rel, expected=plain)
+
+    def sync_state(self) -> dict[str, dict[str, str | None]]:
+        """Return a snapshot of what was last in sync, for a rollback."""
+        return {rel: dict(entry) for rel, entry in self._hashes.items()}
+
+    async def restore_sync_state(
+        self, state: dict[str, dict[str, str | None]]
+    ) -> None:
+        """Return to a snapshot taken before a rolled back operation."""
+        self._hashes = {rel: dict(entry) for rel, entry in state.items()}
+        await self._save_hashes()
 
     async def _sidecar_holds(
         self,
@@ -1411,10 +1428,14 @@ class SopsManager:
         self,
         enc_relative_path: str,
         plain_relative_path: str | None = None,
+        *,
+        expected: bytes | None | object = _ANY_CONTENT,
     ) -> bool:
         """Decrypt an encrypted secrets file to its plain counterpart.
 
-        Validates YAML structure before atomically writing to target.
+        Validates YAML structure before atomically writing to target. With
+        ``expected``, the plaintext must still hold exactly that, None meaning
+        it is absent.
         Returns True if decrypted successfully.
 
         Raises:
@@ -1447,6 +1468,10 @@ class SopsManager:
                 ) from err
 
         sidecar_bytes, current = await asyncio.to_thread(_read_sidecar_and_secret)
+        if expected is not _ANY_CONTENT and current != expected:
+            raise SopsDecryptionError(
+                f"'{target_rel}' was saved meanwhile and was left as it is."
+            )
         # Leave a plaintext alone, formatting included, that this very sidecar
         # was encrypted from or decrypted to.
         if current is not None and self._cached_match(

@@ -1450,6 +1450,7 @@ class GitManager:
         try:
             # Sidecars must be unignored before checking which ones Git ignores.
             await self._sops_manager.ensure_sops_gitignore()
+            await self._sops_manager.adopt_changed_sidecars()
             plain_paths = await asyncio.to_thread(
                 self._sops_manager.resolve_plain_secret_files
             )
@@ -1752,6 +1753,7 @@ class GitManager:
         self,
         head: str,
         merged: _MergedSecrets,
+        sync_state: dict[str, dict[str, str | None]],
     ) -> None:
         """Undo a merge, then put back the plaintext secrets from before it.
 
@@ -1773,15 +1775,26 @@ class GitManager:
                 await self._run_git("reset", "--keep", head)
         except GitError as err:
             _LOGGER.error("Could not roll back the merge to %s: %s", head[:8], err)
-        await self._restore_plain_secrets_after_failure(merged)
+        await self._restore_plain_secrets_after_failure(merged, sync_state)
+
+    def _sync_state(self) -> dict[str, dict[str, str | None]] | None:
+        """Snapshot the sync base right before Git changes files."""
+        if self._sops_manager is None:
+            return None
+        return self._sops_manager.sync_state()
 
     async def _restore_plain_secrets_after_failure(
-        self, merged: _MergedSecrets
+        self,
+        merged: _MergedSecrets,
+        sync_state: dict[str, dict[str, str | None]],
     ) -> None:
         """Put back what the operation changed; log instead of raising.
 
-        A secret saved while the operation ran is kept.
+        A secret saved while the operation ran is kept. The sync base goes
+        back too: if Git could not be reset, the merged sidecars then count as
+        newer than the restored plaintext instead of the other way round.
         """
+        await self._sops_manager.restore_sync_state(sync_state)
         try:
             restore, saved = await asyncio.to_thread(
                 self._plain_secrets_to_roll_back, merged
@@ -2084,6 +2097,7 @@ class GitManager:
                 if plain_secrets_backup is not None
                 else None
             )
+            sync_state = self._sync_state()
             try:
                 if has_remote_commits:
                     # Remote has commits — merge allowing unrelated histories
@@ -2145,7 +2159,9 @@ class GitManager:
             except BaseException:
                 if rollback is not None:
                     await asyncio.shield(
-                        self._roll_back_merged_secrets(pre_merge_head, rollback)
+                        self._roll_back_merged_secrets(
+                            pre_merge_head, rollback, sync_state
+                        )
                     )
                 raise
 
@@ -2268,6 +2284,7 @@ class GitManager:
         # may have changed them. A pull that failed before merging, such as
         # one that could not reach the remote, leaves them alone.
         rollback: _MergedSecrets | None = None
+        sync_state = self._sync_state()
         try:
             try:
                 # Select merge semantics explicitly. Modern Git refuses divergent
@@ -2328,7 +2345,9 @@ class GitManager:
         except BaseException:
             if rollback is not None:
                 await asyncio.shield(
-                    self._roll_back_merged_secrets(pre_pull_head, rollback)
+                    self._roll_back_merged_secrets(
+                        pre_pull_head, rollback, sync_state
+                    )
                 )
             raise
 
@@ -2617,6 +2636,7 @@ class GitManager:
             if plain_secrets_backup is not None
             else None
         )
+        sync_state = self._sync_state()
         try:
             await self._run_git(
                 "read-tree", "--reset", "-u", preview.target.hash
@@ -2672,7 +2692,9 @@ class GitManager:
                     )
                 if rollback is not None:
                     await asyncio.shield(
-                        self._restore_plain_secrets_after_failure(rollback)
+                        self._restore_plain_secrets_after_failure(
+                            rollback, sync_state
+                        )
                     )
             raise
 
