@@ -14,11 +14,13 @@ import json
 import logging
 import os
 from pathlib import Path
+import platform
 import posixpath
 import re
 import secrets
 import shutil
 import stat
+import sys
 import tempfile
 from typing import Awaitable, Callable, Final, Mapping, NamedTuple, Sequence, TypeVar
 
@@ -28,6 +30,10 @@ import yaml
 
 from .const import (
     DEFAULT_SOPS_SECRETS_FILES,
+    SOPS_DOWNLOAD_ASSETS,
+    SOPS_DOWNLOAD_FILENAME,
+    SOPS_DOWNLOAD_URL,
+    SOPS_DOWNLOAD_VERSION,
     SOPS_ENC_EXTENSION,
 )
 
@@ -248,12 +254,82 @@ def _is_executable_file(path: Path) -> bool:
     return path.is_file() and os.access(path, os.X_OK)
 
 
-def find_sops_binary(custom_path: str = "") -> Path:
-    """Locate the SOPS executable at the configured path or on PATH.
+class SopsAsset(NamedTuple):
+    """The pinned sops release asset for this platform."""
+
+    url: str
+    sha256: str
+    size: int
+
+
+# Release asset architecture by platform.machine()
+_SOPS_DOWNLOAD_ARCHES: Final = {
+    "x86_64": "amd64",
+    "amd64": "amd64",
+    "aarch64": "arm64",
+    "arm64": "arm64",
+}
+
+
+def sops_download_asset() -> SopsAsset | None:
+    """Return the pinned sops asset for this host, or None if there is none."""
+    if not sys.platform.startswith("linux"):
+        return None
+    arch = _SOPS_DOWNLOAD_ARCHES.get(platform.machine().lower())
+    if arch is None:
+        return None
+    sha256, size = SOPS_DOWNLOAD_ASSETS[arch]
+    url = SOPS_DOWNLOAD_URL.format(version=SOPS_DOWNLOAD_VERSION, arch=arch)
+    return SopsAsset(url, sha256, size)
+
+
+def downloaded_sops_path(storage_dir: Path) -> Path:
+    """Return where the options flow stores the downloaded sops binary."""
+    return storage_dir / SOPS_DOWNLOAD_FILENAME
+
+
+def _is_verified_download(path: Path) -> bool:
+    """Return whether path is the pinned sops binary, written by this install.
+
+    The copy is checked again before each lookup uses it: a regular file, not
+    a link, owned by this user, writable by nobody else, and with the pinned
+    size and SHA-256. A copy from an older pinned version therefore no longer
+    counts and has to be downloaded again.
+    """
+    asset = sops_download_asset()
+    if asset is None:
+        return False
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_uid != os.getuid()
+        or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+        or info.st_size != asset.size
+        or not os.access(path, os.X_OK)
+    ):
+        return False
+    digest = hashlib.sha256()
+    try:
+        with path.open("rb") as binary:
+            for block in iter(functools.partial(binary.read, 1 << 20), b""):
+                digest.update(block)
+    except OSError:
+        return False
+    return digest.hexdigest() == asset.sha256
+
+
+def find_sops_binary(custom_path: str = "", storage_dir: Path | None = None) -> Path:
+    """Locate the SOPS executable; never downloads it.
 
     Args:
         custom_path: User-configured path to the sops executable. When set,
-            PATH is not searched.
+            nothing else is searched.
+        storage_dir: The integration's .storage folder. When given and sops is
+            not on PATH, a copy the options flow downloaded there is used if
+            it still passes verification.
 
     Raises:
         SopsBinaryNotFoundError: If no executable is found.
@@ -269,6 +345,11 @@ def find_sops_binary(custom_path: str = "") -> Path:
     which_sops = shutil.which("sops")
     if which_sops:
         return Path(which_sops)
+
+    if storage_dir is not None:
+        downloaded = downloaded_sops_path(storage_dir)
+        if _is_verified_download(downloaded):
+            return downloaded
 
     raise SopsBinaryNotFoundError(
         "SOPS executable not found on PATH. Install SOPS or configure the path to its binary."
@@ -504,7 +585,7 @@ class SopsManager:
             return self._cached_binary_path
 
         self._cached_binary_path = await asyncio.to_thread(
-            find_sops_binary, self._custom_binary_path
+            find_sops_binary, self._custom_binary_path, self._storage_dir
         )
         return self._cached_binary_path
 

@@ -171,24 +171,33 @@
       },
       "sops": {
         "title": "Gizli bilgi şifreleme (SOPS)",
-        "description": "Gizli bilgi dosyalarını commit edilmeden önce SOPS ve age ile şifreler. Git bu durumda her dosyanın yanında yalnızca şifreli bir kopya saklar (örneğin `secrets.enc.yaml`) ve düz metin dosyası .gitignore ile hariç tutulur. Şifreleme varsayılan olarak kapalıdır; burada açmadığınız sürece hiçbir şey değişmez.\n\n- Kayıtlı anahtarı korumak için age anahtarını boş bırakın. Henüz kayıtlı bir anahtar yoksa yeni bir anahtar çifti oluşturulur ve bir kez gösterilir.\n- Farklı bir anahtar girmek, şifreli dosyaları bu anahtar için yeniden şifreler ve commit eder. Önceki commit'ler yalnızca eski anahtarla okunabilir kalır; bu nedenle o geçmişe ihtiyacınız olduğu sürece eski anahtarı saklayın.\n- Şifrelemeyi kapatmak anahtarı korur ve hiçbir dosyayı değiştirmez.\n\n`sops` programının Home Assistant ana makinesinde kurulu olması gerekir.",
+        "description": "Gizli bilgi dosyalarını commit edilmeden önce SOPS ve age ile şifreler. Git bu durumda her dosyanın yanında yalnızca şifreli bir kopya saklar (örneğin `secrets.enc.yaml`) ve düz metin dosyası .gitignore ile hariç tutulur. Şifreleme varsayılan olarak kapalıdır; burada açmadığınız sürece hiçbir şey değişmez.\n\n- Kayıtlı anahtarı korumak için age anahtarını boş bırakın. Henüz kayıtlı bir anahtar yoksa yeni bir anahtar çifti oluşturulur ve bir kez gösterilir.\n- Farklı bir anahtar girmek, şifreli dosyaları bu anahtar için yeniden şifreler ve commit eder. Önceki commit'ler yalnızca eski anahtarla okunabilir kalır; bu nedenle o geçmişe ihtiyacınız olduğu sürece eski anahtarı saklayın.\n- Şifrelemeyi kapatmak anahtarı korur ve hiçbir dosyayı değiştirmez.\n\n`sops` programının Home Assistant ana makinesinde kurulu olması ya da bu formun sonundaki seçenekle indirilmesi gerekir.",
         "data": {
           "sops_enabled": "Gizli bilgileri SOPS ile şifrele",
           "sops_age_key": "age gizli anahtarı",
           "sops_age_recipient": "age alıcısı (açık anahtar)",
           "sops_secrets_files": "Gizli bilgi dosyaları",
-          "sops_binary_path": "sops programının yolu"
+          "sops_binary_path": "sops programının yolu",
+          "sops_download": "Kaydetmek yerine sops'u indir"
         },
         "data_description": {
           "sops_age_key": "AGE-SECRET-KEY-1 ile başlar. Kayıtlı anahtar burada asla gösterilmez; korumak için alanı boş bırakın.",
           "sops_age_recipient": "age1 ile başlar. Anahtardan türetilmesi için değiştirmeden bırakın.",
           "sops_secrets_files": "Her satıra depoya göreli bir yol veya glob deseni, örneğin `secrets.yaml` ya da `esphome/secrets.yaml`. Varsayılanlar için boş bırakın.",
-          "sops_binary_path": "sops yürütülebilir dosyasının mutlak yolu. PATH içindeki sops'u kullanmak için boş bırakın."
+          "sops_binary_path": "sops yürütülebilir dosyasının mutlak yolu. PATH içindeki sops'u kullanmak için boş bırakın.",
+          "sops_download": "Yalnızca sops kurulu değilse gerekir. Herhangi bir şey indirilmeden önce sürümü, kaynağı ve boyutu gösteren ayrı bir onay açar. Bu formdaki başka hiçbir şey kaydedilmez."
         }
       },
       "sops_key_generated": {
         "title": "Yeni age anahtarınızı yedekleyin",
         "description": "Yeni bir age anahtar çifti oluşturuldu. **Gizli anahtar yalnızca bu seferlik gösterilir.** Devam etmeden önce bir parola yöneticisine veya başka güvenli bir yere kaydedin. Bu anahtar olmadan deponuzdaki şifreli gizli bilgilerin şifresi çözülemez, örneğin Home Assistant'ı yeniden kurduktan sonra.\n\nGizli anahtar:\n\n`{secret_key}`\n\nAlıcı (açık anahtar):\n\n`{recipient}`\n\nŞifrelemeyi bu anahtarla açmak için gönderin."
+      },
+      "sops_download": {
+        "title": "sops'u indir",
+        "description": "Bu sistem için resmi sops {version} sürümünü {host} adresinden indirin:\n\n`{url}`\n\nBoyut: {size}. Dosya, çalıştırılabilir yapılmadan önce bu entegrasyonda yerleşik SHA-256 sağlama toplamıyla doğrulanır ve `.storage/git_ha_ppens/sops` olarak kaydedilir. Yalnızca sops için bir yol ayarlanmamışsa ve sops PATH içinde değilse kullanılır. Başka hiçbir ayar değiştirilmez.",
+        "data": {
+          "sops_download_confirm": "sops {version} sürümünü {host} adresinden indir ({size})"
+        }
       },
       "sops_replace_secrets": {
         "title": "Şifrelenmiş gizli bilgiler değiştirilsin mi?",
@@ -228,7 +237,9 @@
       "sops_rotation_failed": "age anahtarı değiştirilemedi; kayıtlı anahtar kullanılmaya devam ediyor. Günlükleri kontrol edin.",
       "sops_key_already_stored": "Bu arada bir age anahtarı kaydedildi; bu nedenle oluşturulan anahtar atıldı ve hiçbir şey değiştirilmedi. Ayarları gözden geçirip yeniden kaydedin.",
       "sops_rotation_with_other_changes": "age anahtarını tek başına değiştirin. Gizli bilgi dosyalarındaki veya sops yolundaki değişiklikleri anahtar değişikliğinden önce ya da sonra kaydedin.",
-      "sops_binary_not_found": "sops programı PATH içinde bulunamadı. sops'u Home Assistant ana bilgisayarına kurun veya sops programının yolunu girin.",
+      "sops_binary_not_found": "sops programı bulunamadı. sops'u Home Assistant ana bilgisayarına kurun, sops programının yolunu girin veya bu formun sonundaki seçenekle indirin.",
+      "sops_download_failed": "sops indirilemedi ve hiçbir şey kurulmadı. Ayrıntılar günlükte.",
+      "sops_download_checksum": "İndirilen dosya beklenen SHA-256 sağlama toplamıyla eşleşmedi ve silindi. Hiçbir şey kurulmadı.",
       "sops_existing_sidecars_need_key": "Depo zaten şifrelenmiş gizli bilgi dosyaları içeriyor. Bunların şifrelendiği age gizli anahtarını girin; yeni bir anahtar bunları çözemez.",
       "sops_key_cannot_decrypt": "Bu age anahtarı depodaki şifrelenmiş gizli bilgi dosyalarını çözemiyor. Bunların şifrelendiği anahtarı girin.",
       "sops_settings_changed": "SOPS ayarları bu arada değiştirildi, bu yüzden hiçbir şey kaydedilmedi. Ayarları gözden geçirip yeniden kaydedin."
@@ -237,7 +248,10 @@
       "restore_preview_missing": "Önizlemenin süresi doldu. Geri yüklemeyi yeniden başlatın.",
       "restore_success": "Yapılandırma `{target_hash}` kaynağından yeni `{restore_hash}` commitinde geri yüklendi.",
       "restore_success_push_failed": "Yapılandırma `{target_hash}` kaynağından yerel `{restore_hash}` commitinde geri yüklendi, ancak push başarısız oldu. Yeniden denemek için Push düğmesini kullanın.",
-      "sops_replace_not_confirmed": "Şifreleme kapalı kalıyor ve hiçbir şey değiştirilmedi. `{files}` dosyalarını depodan geri yüklemek için bu dosyaları deponun dışına taşıyın, şifrelemeyi yeniden açın ve `git_ha_ppens.decrypt_secrets` çağırın."
+      "sops_replace_not_confirmed": "Şifreleme kapalı kalıyor ve hiçbir şey değiştirilmedi. `{files}` dosyalarını depodan geri yüklemek için bu dosyaları deponun dışına taşıyın, şifrelemeyi yeniden açın ve `git_ha_ppens.decrypt_secrets` çağırın.",
+      "sops_download_not_confirmed": "Hiçbir şey indirilmedi ve hiçbir ayar değiştirilmedi.",
+      "sops_download_unsupported": "Bu sistem için resmi bir sops indirmesi yok. Yalnızca amd64 (x86-64) ve arm64 (aarch64) üzerinde Linux desteklenir. Bunun yerine sops'u ana bilgisayara kurun ve yolunu girin.",
+      "sops_download_complete": "sops {version} indirildi, doğrulandı ve `{path}` konumuna kaydedildi. Hiçbir ayar değiştirilmedi. Şifrelemeyi açmak için Gizli bilgi şifreleme (SOPS) bölümünü yeniden açın."
     }
   },
   "entity": {

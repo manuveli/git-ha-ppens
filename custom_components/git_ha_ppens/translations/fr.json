@@ -174,24 +174,33 @@
       },
       "sops": {
         "title": "Chiffrement des secrets (SOPS)",
-        "description": "Chiffre les fichiers de secrets avec SOPS et age avant qu’ils ne soient commités. Git ne stocke alors qu’une copie chiffrée à côté de chaque fichier (par exemple `secrets.enc.yaml`), et le fichier en clair est exclu par .gitignore. Le chiffrement est désactivé par défaut ; rien ne change tant que vous ne l’activez pas ici.\n\n- Laissez la clé age vide pour conserver la clé enregistrée. Si aucune clé n’est encore enregistrée, une nouvelle paire de clés est générée et affichée une seule fois.\n- Saisir une autre clé rechiffre les fichiers chiffrés pour celle-ci et les commite. Les commits antérieurs restent lisibles uniquement avec l’ancienne clé ; conservez-la donc tant que vous avez besoin de cet historique.\n- Désactiver le chiffrement conserve la clé et ne modifie aucun fichier.\n\nLe programme `sops` doit être installé sur l’hôte Home Assistant.",
+        "description": "Chiffre les fichiers de secrets avec SOPS et age avant qu’ils ne soient commités. Git ne stocke alors qu’une copie chiffrée à côté de chaque fichier (par exemple `secrets.enc.yaml`), et le fichier en clair est exclu par .gitignore. Le chiffrement est désactivé par défaut ; rien ne change tant que vous ne l’activez pas ici.\n\n- Laissez la clé age vide pour conserver la clé enregistrée. Si aucune clé n’est encore enregistrée, une nouvelle paire de clés est générée et affichée une seule fois.\n- Saisir une autre clé rechiffre les fichiers chiffrés pour celle-ci et les commite. Les commits antérieurs restent lisibles uniquement avec l’ancienne clé ; conservez-la donc tant que vous avez besoin de cet historique.\n- Désactiver le chiffrement conserve la clé et ne modifie aucun fichier.\n\nLe programme `sops` doit être installé sur l’hôte Home Assistant ou téléchargé avec l’option en bas de ce formulaire.",
         "data": {
           "sops_enabled": "Chiffrer les secrets avec SOPS",
           "sops_age_key": "Clé secrète age",
           "sops_age_recipient": "Destinataire age (clé publique)",
           "sops_secrets_files": "Fichiers de secrets",
-          "sops_binary_path": "Chemin du programme sops"
+          "sops_binary_path": "Chemin du programme sops",
+          "sops_download": "Télécharger sops au lieu d’enregistrer"
         },
         "data_description": {
           "sops_age_key": "Commence par AGE-SECRET-KEY-1. La clé enregistrée n’est jamais affichée ici ; laissez le champ vide pour la conserver.",
           "sops_age_recipient": "Commence par age1. Laissez-le inchangé pour le dériver de la clé.",
           "sops_secrets_files": "Un chemin ou motif glob relatif au dépôt par ligne, par exemple `secrets.yaml` ou `esphome/secrets.yaml`. Laissez vide pour les valeurs par défaut.",
-          "sops_binary_path": "Chemin absolu de l’exécutable sops. Laissez vide pour utiliser sops depuis le PATH."
+          "sops_binary_path": "Chemin absolu de l’exécutable sops. Laissez vide pour utiliser sops depuis le PATH.",
+          "sops_download": "Nécessaire seulement si sops n’est pas installé. Ouvre une confirmation distincte qui indique la version, la source et la taille avant tout téléchargement. Rien d’autre de ce formulaire n’est enregistré."
         }
       },
       "sops_key_generated": {
         "title": "Sauvegardez votre nouvelle clé age",
         "description": "Une nouvelle paire de clés age a été générée. **La clé secrète n’est affichée qu’une seule fois.** Enregistrez-la dans un gestionnaire de mots de passe ou à un autre endroit sûr avant de continuer. Sans elle, les secrets chiffrés de votre dépôt ne peuvent pas être déchiffrés, par exemple après une réinstallation de Home Assistant.\n\nClé secrète :\n\n`{secret_key}`\n\nDestinataire (clé publique) :\n\n`{recipient}`\n\nValidez pour activer le chiffrement avec cette clé."
+      },
+      "sops_download": {
+        "title": "Télécharger sops",
+        "description": "Téléchargez la version officielle {version} de sops pour ce système depuis {host} :\n\n`{url}`\n\nTaille : {size}. Le fichier est vérifié avec la somme SHA-256 intégrée à cette intégration avant d’être rendu exécutable, puis enregistré sous `.storage/git_ha_ppens/sops`. Il n’est utilisé que si aucun chemin vers sops n’est défini et que sops n’est pas dans le PATH. Aucun autre paramètre n’est modifié.",
+        "data": {
+          "sops_download_confirm": "Télécharger sops {version} depuis {host} ({size})"
+        }
       },
       "sops_replace_secrets": {
         "title": "Remplacer les secrets chiffrés ?",
@@ -231,7 +240,9 @@
       "sops_rotation_failed": "La clé age n’a pas pu être changée ; la clé enregistrée reste utilisée. Consultez les journaux.",
       "sops_key_already_stored": "Une clé age a été enregistrée entre-temps ; la clé générée a donc été abandonnée et rien n’a été modifié. Vérifiez les paramètres et enregistrez à nouveau.",
       "sops_rotation_with_other_changes": "Changez la clé age séparément. Enregistrez les modifications des fichiers de secrets ou du chemin de sops avant ou après le changement de clé.",
-      "sops_binary_not_found": "Le programme sops est introuvable dans le PATH. Installez sops sur l’hôte Home Assistant ou indiquez le chemin du programme sops.",
+      "sops_binary_not_found": "Le programme sops est introuvable. Installez sops sur l’hôte Home Assistant, indiquez le chemin du programme sops ou téléchargez-le avec l’option en bas de ce formulaire.",
+      "sops_download_failed": "sops n’a pas pu être téléchargé et rien n’a été installé. Le journal contient les détails.",
+      "sops_download_checksum": "Le fichier téléchargé ne correspondait pas à la somme SHA-256 attendue et a été supprimé. Rien n’a été installé.",
       "sops_existing_sidecars_need_key": "Le dépôt contient déjà des fichiers de secrets chiffrés. Saisissez la clé secrète age pour laquelle ils ont été chiffrés ; une nouvelle clé ne peut pas les déchiffrer.",
       "sops_key_cannot_decrypt": "Cette clé age ne peut pas déchiffrer les fichiers de secrets chiffrés du dépôt. Saisissez la clé pour laquelle ils ont été chiffrés.",
       "sops_settings_changed": "Les paramètres SOPS ont été modifiés entre-temps, rien n’a donc été enregistré. Vérifiez les paramètres et enregistrez de nouveau."
@@ -240,7 +251,10 @@
       "restore_preview_missing": "L’aperçu a expiré. Recommencez la restauration.",
       "restore_success": "Configuration restaurée depuis `{target_hash}` dans le nouveau commit `{restore_hash}`.",
       "restore_success_push_failed": "Configuration restaurée depuis `{target_hash}` dans le commit local `{restore_hash}`, mais le push a échoué. Utilisez le bouton Push pour réessayer.",
-      "sops_replace_not_confirmed": "Le chiffrement reste désactivé et rien n’a été modifié. Pour restaurer `{files}` depuis le dépôt, déplacez ces fichiers hors du dépôt, activez de nouveau le chiffrement et appelez `git_ha_ppens.decrypt_secrets`."
+      "sops_replace_not_confirmed": "Le chiffrement reste désactivé et rien n’a été modifié. Pour restaurer `{files}` depuis le dépôt, déplacez ces fichiers hors du dépôt, activez de nouveau le chiffrement et appelez `git_ha_ppens.decrypt_secrets`.",
+      "sops_download_not_confirmed": "Rien n’a été téléchargé et aucun paramètre n’a été modifié.",
+      "sops_download_unsupported": "Aucun téléchargement officiel de sops n’existe pour ce système. Seul Linux sur amd64 (x86-64) et arm64 (aarch64) est pris en charge. Installez sops sur l’hôte et indiquez son chemin.",
+      "sops_download_complete": "sops {version} a été téléchargé, vérifié et enregistré dans `{path}`. Aucun paramètre n’a été modifié. Rouvrez Chiffrement des secrets (SOPS) pour activer le chiffrement."
     }
   },
   "entity": {

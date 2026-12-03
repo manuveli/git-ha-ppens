@@ -108,6 +108,26 @@ DEFAULT_SOPS_SECRETS_FILES: Final = (
 )
 SOPS_ENC_EXTENSION: Final = ".enc.yaml"
 
+# The sops release the options flow can download, pinned with the SHA-256
+# from the release's sops-v3.13.3.checksums.txt and the asset size in bytes.
+SOPS_DOWNLOAD_VERSION: Final = "v3.13.3"
+SOPS_DOWNLOAD_URL: Final = (
+    "https://github.com/getsops/sops/releases/download/"
+    "{version}/sops-{version}.linux.{arch}"
+)
+SOPS_DOWNLOAD_ASSETS: Final = {
+    "amd64": (
+        "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b",
+        52121762,
+    ),
+    "arm64": (
+        "53b0abacd38ef1b12a66d6c100956691b9cefce018d91f81e73ddf7438b94d77",
+        48300194,
+    ),
+}
+# File name of the downloaded copy in the integration's .storage folder
+SOPS_DOWNLOAD_FILENAME: Final = "sops"
+
 # Persistent runtime storage
 STORAGE_VERSION: Final = 1
 STORAGE_KEY_PREFIX: Final = f"{DOMAIN}.runtime_state"

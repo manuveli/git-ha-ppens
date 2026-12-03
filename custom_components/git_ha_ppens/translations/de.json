@@ -191,24 +191,33 @@
       },
       "sops": {
         "title": "Secrets-Verschlüsselung (SOPS)",
-        "description": "Verschlüsselt Secret-Dateien mit SOPS und age, bevor sie committet werden. Git speichert dann neben jeder Datei nur eine verschlüsselte Kopie (zum Beispiel `secrets.enc.yaml`), und die Klartextdatei wird per .gitignore ausgeschlossen. Die Verschlüsselung ist standardmäßig aus; es ändert sich nichts, solange du sie hier nicht einschaltest.\n\n- Lass den age-Schlüssel leer, um den gespeicherten Schlüssel zu behalten. Ist noch keiner gespeichert, wird ein neues Schlüsselpaar erzeugt und einmalig angezeigt.\n- Ein anderer Schlüssel verschlüsselt die verschlüsselten Dateien neu für ihn und committet sie. Frühere Commits bleiben nur mit dem alten Schlüssel lesbar; bewahre den alten Schlüssel also auf, solange du diese Historie brauchst.\n- Das Ausschalten behält den Schlüssel und ändert keine Dateien.\n\nDas Programm `sops` muss auf dem Home-Assistant-Host installiert sein.",
+        "description": "Verschlüsselt Secret-Dateien mit SOPS und age, bevor sie committet werden. Git speichert dann neben jeder Datei nur eine verschlüsselte Kopie (zum Beispiel `secrets.enc.yaml`), und die Klartextdatei wird per .gitignore ausgeschlossen. Die Verschlüsselung ist standardmäßig aus; es ändert sich nichts, solange du sie hier nicht einschaltest.\n\n- Lass den age-Schlüssel leer, um den gespeicherten Schlüssel zu behalten. Ist noch keiner gespeichert, wird ein neues Schlüsselpaar erzeugt und einmalig angezeigt.\n- Ein anderer Schlüssel verschlüsselt die verschlüsselten Dateien neu für ihn und committet sie. Frühere Commits bleiben nur mit dem alten Schlüssel lesbar; bewahre den alten Schlüssel also auf, solange du diese Historie brauchst.\n- Das Ausschalten behält den Schlüssel und ändert keine Dateien.\n\nDas Programm `sops` muss auf dem Home-Assistant-Host installiert sein oder mit der Option am Ende dieses Formulars heruntergeladen werden.",
         "data": {
           "sops_enabled": "Secrets mit SOPS verschlüsseln",
           "sops_age_key": "Geheimer age-Schlüssel",
           "sops_age_recipient": "age-Empfänger (öffentlicher Schlüssel)",
           "sops_secrets_files": "Secret-Dateien",
-          "sops_binary_path": "Pfad zum Programm sops"
+          "sops_binary_path": "Pfad zum Programm sops",
+          "sops_download": "sops herunterladen statt speichern"
         },
         "data_description": {
           "sops_age_key": "Beginnt mit AGE-SECRET-KEY-1. Der gespeicherte Schlüssel wird hier nie angezeigt; lass das Feld leer, um ihn zu behalten.",
           "sops_age_recipient": "Beginnt mit age1. Lass ihn unverändert, um ihn aus dem Schlüssel abzuleiten.",
           "sops_secrets_files": "Ein Pfad oder Glob-Muster relativ zum Repository pro Zeile, zum Beispiel `secrets.yaml` oder `esphome/secrets.yaml`. Leer lassen für die Standardwerte.",
-          "sops_binary_path": "Absoluter Pfad zur ausführbaren Datei sops. Leer lassen, um sops aus dem PATH zu verwenden."
+          "sops_binary_path": "Absoluter Pfad zur ausführbaren Datei sops. Leer lassen, um sops aus dem PATH zu verwenden.",
+          "sops_download": "Nur nötig, wenn sops nicht installiert ist. Öffnet eine eigene Bestätigung mit Version, Quelle und Größe, bevor etwas heruntergeladen wird. Sonst wird nichts aus diesem Formular gespeichert."
         }
       },
       "sops_key_generated": {
         "title": "Sichere deinen neuen age-Schlüssel",
         "description": "Ein neues age-Schlüsselpaar wurde erzeugt. **Der geheime Schlüssel wird nur dieses eine Mal angezeigt.** Speichere ihn in einem Passwortmanager oder an einem anderen sicheren Ort, bevor du fortfährst. Ohne ihn lassen sich die verschlüsselten Secrets in deinem Repository nicht entschlüsseln, zum Beispiel nach einer Neuinstallation von Home Assistant.\n\nGeheimer Schlüssel:\n\n`{secret_key}`\n\nEmpfänger (öffentlicher Schlüssel):\n\n`{recipient}`\n\nSende das Formular ab, um die Verschlüsselung mit diesem Schlüssel einzuschalten."
+      },
+      "sops_download": {
+        "title": "sops herunterladen",
+        "description": "Lade das offizielle sops-Release {version} für dieses System von {host} herunter:\n\n`{url}`\n\nGröße: {size}. Die Datei wird mit der in dieser Integration hinterlegten SHA-256-Prüfsumme geprüft, bevor sie ausführbar gemacht wird, und als `.storage/git_ha_ppens/sops` gespeichert. Sie wird nur verwendet, wenn kein Pfad zu sops gesetzt ist und sops nicht im PATH liegt. Keine andere Einstellung wird geändert.",
+        "data": {
+          "sops_download_confirm": "sops {version} von {host} herunterladen ({size})"
+        }
       },
       "sops_replace_secrets": {
         "title": "Verschlüsselte Secrets ersetzen?",
@@ -248,7 +257,9 @@
       "sops_rotation_failed": "Der age-Schlüssel konnte nicht geändert werden; der gespeicherte Schlüssel bleibt in Gebrauch. Prüfe die Home-Assistant-Protokolle.",
       "sops_key_already_stored": "Inzwischen wurde ein age-Schlüssel gespeichert. Der erzeugte Schlüssel wurde deshalb verworfen, und es wurde nichts geändert. Prüfe die Einstellungen und speichere erneut.",
       "sops_rotation_with_other_changes": "Ändere den age-Schlüssel für sich allein. Speichere Änderungen an den Secret-Dateien oder am sops-Pfad vor oder nach dem Schlüsselwechsel.",
-      "sops_binary_not_found": "Das Programm sops wurde im PATH nicht gefunden. Installiere sops auf dem Home-Assistant-Host oder gib den Pfad zum Programm sops an.",
+      "sops_binary_not_found": "Das Programm sops wurde nicht gefunden. Installiere sops auf dem Home-Assistant-Host, gib den Pfad zum Programm sops an oder lade es mit der Option am Ende dieses Formulars herunter.",
+      "sops_download_failed": "sops konnte nicht heruntergeladen werden, es wurde nichts installiert. Details stehen im Log.",
+      "sops_download_checksum": "Die heruntergeladene Datei entsprach nicht der erwarteten SHA-256-Prüfsumme und wurde gelöscht. Es wurde nichts installiert.",
       "sops_existing_sidecars_need_key": "Das Repository enthält bereits verschlüsselte Secret-Dateien. Gib den geheimen age-Schlüssel ein, für den sie verschlüsselt wurden; ein neuer Schlüssel kann sie nicht entschlüsseln.",
       "sops_key_cannot_decrypt": "Dieser age-Schlüssel kann die verschlüsselten Secret-Dateien im Repository nicht entschlüsseln. Gib den Schlüssel ein, für den sie verschlüsselt wurden.",
       "sops_settings_changed": "Die SOPS-Einstellungen wurden inzwischen geändert, deshalb wurde nichts gespeichert. Prüfe die Einstellungen und speichere erneut."
@@ -257,7 +268,10 @@
       "restore_preview_missing": "Die Vorschau ist abgelaufen. Starte die Wiederherstellung erneut.",
       "restore_success": "Konfiguration aus `{target_hash}` wurde im neuen Commit `{restore_hash}` wiederhergestellt.",
       "restore_success_push_failed": "Konfiguration aus `{target_hash}` wurde im neuen lokalen Commit `{restore_hash}` wiederhergestellt, aber der Push ist fehlgeschlagen. Versuche es über den Push-Button erneut.",
-      "sops_replace_not_confirmed": "Die Verschlüsselung bleibt aus, und nichts wurde geändert. Um `{files}` aus dem Repository wiederherzustellen, verschiebe diese Dateien aus dem Repository, schalte die Verschlüsselung erneut ein und rufe `git_ha_ppens.decrypt_secrets` auf."
+      "sops_replace_not_confirmed": "Die Verschlüsselung bleibt aus, und nichts wurde geändert. Um `{files}` aus dem Repository wiederherzustellen, verschiebe diese Dateien aus dem Repository, schalte die Verschlüsselung erneut ein und rufe `git_ha_ppens.decrypt_secrets` auf.",
+      "sops_download_not_confirmed": "Es wurde nichts heruntergeladen und keine Einstellung geändert.",
+      "sops_download_unsupported": "Für dieses System gibt es keinen offiziellen sops-Download. Unterstützt wird nur Linux auf amd64 (x86-64) und arm64 (aarch64). Installiere sops stattdessen auf dem Host und gib den Pfad dazu an.",
+      "sops_download_complete": "sops {version} wurde heruntergeladen, geprüft und unter `{path}` gespeichert. Keine Einstellung wurde geändert. Öffne Secrets-Verschlüsselung (SOPS) erneut, um die Verschlüsselung einzuschalten."
     }
   },
   "entity": {
