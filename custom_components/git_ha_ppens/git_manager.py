@@ -28,7 +28,7 @@ from .const import (
     SSH_SIGNING_MIN_GIT_VERSION,
     is_local_http_remote_url,
 )
-from .sops_manager import SopsError, SopsManager
+from .sops_manager import SopsError, SopsManager, age_secret_to_recipient
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -393,7 +393,8 @@ class PreDeployCheckError(GitError):
         super().__init__(f"Pre-deploy check failed: {joined}")
 
 
-_AGE_SECRET_KEY = re.compile(r"AGE-SECRET-KEY-1[0-9A-Z]+")
+_AGE_SECRET_KEY = re.compile(r"AGE-SECRET-KEY-1[0-9A-Z]{58}")
+_AGE_RECIPIENT = re.compile(r"age1[0-9a-z]{58}")
 
 
 class SecretsError(GitError):
@@ -1469,8 +1470,11 @@ class GitManager:
             raise SecretsError(f"Could not encrypt secrets: {err}") from err
         return plain_paths
 
-    async def _find_age_key(self, *where: str) -> list[str]:
-        """Return the files holding the configured age key.
+    async def _find_age_keys(self, *where: str) -> list[str]:
+        """Return the files holding an age key that can decrypt these secrets.
+
+        That is the configured key and every key whose recipient .sops.yaml
+        names or ever named: a replaced key still opens the older secrets.
 
         Args:
             where: "--cached" for the index, or commits, whose results are
@@ -1480,40 +1484,68 @@ class GitManager:
             SecretsError: If the search itself fails, so that a failed search
                 never counts as "not found".
         """
-        key = self._sops_manager.age_key
-        if not key:
-            return []
         cached = ["--cached"] if where == ("--cached",) else []
         commits = [] if cached else list(where)
         try:
             process = await asyncio.create_subprocess_exec(
                 "git", "-C", self._repo_path, "grep", *cached,
-                # The key goes through stdin, never onto the command line.
-                "-a", "-F", "-l", "-z", "-f", "-", *commits, "--",
-                stdin=asyncio.subprocess.PIPE,
+                "-a", "-o", "-z", "-E", _AGE_SECRET_KEY.pattern, *commits, "--",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env={**os.environ, "LC_ALL": "C", **self._git_config_env()},
             )
-            stdout, stderr = await process.communicate(f"{key}\n".encode())
+            stdout, stderr = await process.communicate()
         except OSError as err:
-            raise SecretsError(f"Could not search for the age key: {err}") from err
+            raise SecretsError(f"Could not search for age keys: {err}") from err
         # "git grep" exits with 1 when nothing matches.
         if process.returncode not in (0, 1):
             raise SecretsError(
-                "Could not search for the age key: "
+                "Could not search for age keys: "
                 + stderr.decode("utf-8", errors="replace").strip()
             )
-        return [
-            name for name in stdout.decode("utf-8", errors="replace").split("\x00")
-            if name
-        ]
+        matches = re.findall(
+            rf"([^\0]+)\0({_AGE_SECRET_KEY.pattern})\n",
+            stdout.decode("utf-8", errors="replace"),
+        )
+        if not matches:
+            return []
+        recipients = await self._get_own_recipients()
+        own = []
+        for name, key in matches:
+            try:
+                recipient = age_secret_to_recipient(key)
+            except SopsError:
+                # Not a key: it fails the checksum, as an example would.
+                continue
+            if key == self._sops_manager.age_key or recipient in recipients:
+                own.append(name)
+        return list(dict.fromkeys(own))
+
+    async def _get_own_recipients(self) -> set[str]:
+        """Return every age recipient .sops.yaml names or ever named."""
+        history = ""
+        if await self.has_commits():
+            history = await self._run_git(
+                "log", "--all", "-m", "-p", "--text", "--format=", "--",
+                ".sops.yaml",
+            )
+        try:
+            current = await asyncio.to_thread(
+                Path(self._repo_path, ".sops.yaml").read_text,
+                encoding="utf-8",
+                errors="replace",
+            )
+        except FileNotFoundError:
+            current = ""
+        except OSError as err:
+            raise SecretsError(f"Could not read .sops.yaml: {err}") from err
+        return set(_AGE_RECIPIENT.findall(f"{history}\n{current}"))
 
     async def _assert_age_key_not_outgoing(self) -> None:
-        """Refuse a push of commits that hold the age key.
+        """Refuse a push of commits that hold an age key of these secrets.
 
         Raises:
-            SecretsError: If an unpushed commit holds the configured key.
+            SecretsError: If an unpushed commit holds such a key.
         """
         commits = (
             await self._run_git(
@@ -1523,20 +1555,20 @@ class GitManager:
         ).split()
         commits = list(dict.fromkeys(commits))
         for offset in range(0, len(commits), 100):
-            found = await self._find_age_key(*commits[offset : offset + 100])
+            found = await self._find_age_keys(*commits[offset : offset + 100])
             if not found:
                 continue
             paths = sorted({name.partition(":")[2] for name in found})
             raise SecretsError(
-                "Refusing to push: unpushed commits hold the age secret key in "
+                "Refusing to push: unpushed commits hold an age secret key in "
                 + ", ".join(paths)
-                + ". Remove those commits from the history, or set a new age key."
+                + ". Remove those commits from the history."
             )
 
     async def _assert_no_secrets_staged(self) -> None:
         """Unstage secrets that staging added to the index.
 
-        These are plaintext secrets and files holding the age key.
+        These are plaintext secrets and files holding an age key of theirs.
 
         ``_protect_sops_plaintext_secrets`` ensures no plaintext secret was in
         the index before staging, so removing any found here restores its
@@ -1545,11 +1577,11 @@ class GitManager:
 
         Raises:
             SecretsError: If a plaintext secret was staged, or the index holds
-                the age key.
+                an age key of these secrets.
         """
         staged = await self.get_tracked_plain_secrets()
         if not staged:
-            with_key = await self._find_age_key("--cached")
+            with_key = await self._find_age_keys("--cached")
             if not with_key:
                 return
             # Unlike a secret, such a file may be tracked already, and
@@ -1562,7 +1594,7 @@ class GitManager:
             else:
                 await self._unstage_paths(with_key)
             raise SecretsError(
-                "Refusing to commit: the age secret key is in "
+                "Refusing to commit: an age secret key of these secrets is in "
                 + ", ".join(with_key)
                 + ". Add such files to .gitignore and remove tracked ones with "
                 "'git rm --cached'. A key that was already pushed must be "
