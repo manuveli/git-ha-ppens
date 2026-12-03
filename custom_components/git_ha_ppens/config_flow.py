@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
@@ -457,7 +458,7 @@ class GitHaPpensOptionsFlow(OptionsFlow):
             and values[CONF_SOPS_AGE_RECIPIENT] != old_recipient
         )
         # A stored key that cannot decrypt the sidecars cannot rotate them; a
-        # key that decrypts all of them replaces it as it is.
+        # key that decrypts all of them replaces it and revokes it.
         new_key_check: SidecarCheck | None = None
         if key_changed:
             stored_key_check = await self._async_check_sidecars(values, stored_key)
@@ -478,7 +479,7 @@ class GitHaPpensOptionsFlow(OptionsFlow):
             return await self._async_enable_sops(values, user_input, new_key_check)
         if key_changed and new_key_check is None:
             return await self._async_rotate_sops_key(values, user_input)
-        return self._async_save_sops(values)
+        return await self._async_store_sops(values, user_input)
 
     async def _async_check_sidecars(
         self, values: dict[str, Any], secret_key: str
@@ -534,7 +535,7 @@ class GitHaPpensOptionsFlow(OptionsFlow):
                 for key, default in _SOPS_DEFAULTS.items()
             }
             return self._async_ask_sops_replacement(values, user_input, check)
-        return self._async_save_sops(values)
+        return await self._async_store_sops(values, user_input)
 
     def _async_ask_sops_replacement(
         self,
@@ -595,7 +596,7 @@ class GitHaPpensOptionsFlow(OptionsFlow):
             return self._async_ask_sops_replacement(
                 values, self._pending_sops_input, check
             )
-        return self._async_save_sops(values)
+        return await self._async_store_sops(values, self._pending_sops_input)
 
     async def _async_validate_sops(
         self, user_input: dict[str, Any]
@@ -753,6 +754,57 @@ class GitHaPpensOptionsFlow(OptionsFlow):
             for key, value in values.items()
             if _comparable(current.get(key, _SOPS_DEFAULTS[key])) != _comparable(value)
         }
+
+    async def _async_store_sops(
+        self, values: dict[str, Any], user_input: dict[str, Any]
+    ) -> ConfigFlowResult:
+        """Save settings, first revoking a stored key they replace.
+
+        Only a stored key that cannot decrypt every sidecar gets here with
+        another key; a usable one is rotated instead. With SOPS running this
+        holds the Git lock until the new key is stored.
+        """
+        stored_key = str(self._config_entry.data.get(CONF_SOPS_AGE_KEY, "")).strip()
+        stored_recipient = _age_recipient_of(stored_key)
+        if stored_recipient in (None, values.get(CONF_SOPS_AGE_RECIPIENT)):
+            return self._async_save_sops(values)
+
+        coordinator = self._sops_coordinator()
+        if coordinator is None:
+            sops_manager = await async_create_sops_manager(
+                self.hass,
+                {
+                    **self._config_entry.data,
+                    **values,
+                    CONF_SOPS_AGE_KEY: stored_key,
+                    CONF_SOPS_AGE_RECIPIENT: "",
+                },
+            )
+            assert sops_manager is not None  # values enable SOPS
+            lock = contextlib.nullcontext()
+        else:
+            # The revocation uses the patterns and binary of the running manager.
+            if self._sops_changes(values).keys() & {
+                CONF_SOPS_SECRETS_FILES,
+                CONF_SOPS_BINARY_PATH,
+            }:
+                return self._async_show_sops_form(
+                    {"base": "sops_rotation_with_other_changes"}, user_input
+                )
+            sops_manager = coordinator.git_manager.sops_manager
+            lock = coordinator.git_lock
+
+        async with lock:
+            try:
+                await sops_manager.replace_unusable_key(
+                    values[CONF_SOPS_AGE_KEY], values[CONF_SOPS_AGE_RECIPIENT]
+                )
+            except SopsError as err:
+                _LOGGER.error("Could not change the age key, nothing was changed: %s", err)
+                return self._async_show_sops_form(
+                    {"base": "sops_rotation_failed"}, user_input
+                )
+            return self._async_save_sops(values)
 
     def _async_save_sops(self, values: dict[str, Any]) -> ConfigFlowResult:
         """Store changed settings; the update listener then reloads the entry."""

@@ -701,6 +701,23 @@ class SopsManager:
         )
         return True
 
+    async def replace_unusable_key(
+        self, new_key: str, new_recipient: str
+    ) -> list[str]:
+        """Switch to a key that already decrypts every sidecar.
+
+        For a current key that cannot decrypt all of them and so cannot rotate
+        them. Its recipient is still removed from .sops.yaml and from every
+        sidecar that lists it, using the new key.
+
+        Returns the rotated sidecar paths.
+
+        Raises:
+            SopsConfigError: If .sops.yaml or a sidecar do not allow it.
+            SopsError: If SOPS or writing fails.
+        """
+        return await self._rotate(new_key, new_recipient, old_key_unusable=True)
+
     async def rotate_recipient(self, new_key: str, new_recipient: str) -> list[str]:
         """Replace the instance's age key and revoke the old recipient.
 
@@ -719,6 +736,12 @@ class SopsManager:
                 do not allow a complete rotation.
             SopsError: If SOPS or writing fails.
         """
+        return await self._rotate(new_key, new_recipient, old_key_unusable=False)
+
+    async def _rotate(
+        self, new_key: str, new_recipient: str, *, old_key_unusable: bool
+    ) -> list[str]:
+        """Do the work of rotate_recipient() and replace_unusable_key()."""
         new_key = new_key.strip()
         new_recipient = new_recipient.strip()
         async with self._encryption_lock:
@@ -739,11 +762,24 @@ class SopsManager:
                     f"symlink: {', '.join(linked)}"
                 )
             sidecars = sorted(pairs)
+            if old_key_unusable:
+                # Only these list the old recipient; the new key opens them.
+                sidecars = await asyncio.to_thread(
+                    lambda: [
+                        rel
+                        for rel in sidecars
+                        if old_recipient.encode()
+                        in (self._repo_path / rel).read_bytes()
+                    ]
+                )
 
             config_path = self._repo_path / ".sops.yaml"
             new_config, originals = await asyncio.to_thread(
                 self._prepare_rotation, sidecars, old_recipient, new_recipient
             )
+            old_credentials = self._age_key, self._age_recipient
+            if old_key_unusable:
+                self._age_key = new_key
             try:
                 if new_config is not None:
                     await _run_in_thread_to_completion(
@@ -764,6 +800,7 @@ class SopsManager:
                         new_recipient,
                     )
             except BaseException as err:
+                self._age_key, self._age_recipient = old_credentials
                 await _run_in_thread_to_completion(
                     functools.partial(self._undo_rotation, originals, err)
                 )
@@ -774,6 +811,8 @@ class SopsManager:
             self._age_key = new_key
             self._age_recipient = new_recipient
             for enc_rel, plain_rel in pairs.items():
+                if enc_rel not in originals:
+                    continue
                 entry = self._hashes.get(plain_rel)
                 old_hash = hashlib.sha256(originals[enc_rel][0]).hexdigest()
                 if entry is not None and entry["sidecar"] == old_hash:
