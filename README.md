@@ -314,8 +314,9 @@ repository. Encryption is **off by default**: installations that do not enable
 it behave exactly as before.
 
 Requirements: the `sops` program on the Home Assistant host, either on the
-`PATH` or at a path you enter in the settings. Tested with sops **3.12.2** and
-**3.13.3**; older versions are untested.
+`PATH`, at a path you enter in the settings, or
+[downloaded from the options](#-downloading-sops). Tested with sops **3.12.2**
+and **3.13.3**; older versions are untested.
 
 1. Open **Settings → Devices & Services → git-ha-ppens → Configure → Secrets
    encryption (SOPS)** and enable **Encrypt secrets with SOPS**.
@@ -328,7 +329,8 @@ Requirements: the `sops` program on the Home Assistant host, either on the
    relative to the repository and matched case-insensitively. The defaults are
    `secrets.yaml`, `**/secrets.yaml`, `*gcp*.json` and `*service_account*.json`.
 4. Optionally enter the **Path to the sops program** if `sops` is not on the
-   `PATH`. Encryption is not turned on while `sops` cannot be found.
+   `PATH`. Encryption is not turned on while `sops` cannot be found; to
+   download it first, see [Downloading sops](#-downloading-sops).
 5. A generated key is shown **once**. Back it up (see below), then submit to
    turn encryption on. The integration reloads with the new settings.
 
@@ -361,6 +363,33 @@ edits to secret files are no longer backed up: the plaintext files stay
 excluded by `.gitignore`, and their encrypted copies keep their old content.
 Turning encryption on again asks before local files replace encrypted copies
 that differ from them (see above).
+
+#### 📦 Downloading sops
+
+If `sops` is not installed, tick **Download sops instead of saving** at the
+end of the SOPS settings and submit. Nothing else on that form is saved. A
+separate confirmation names the version, the source and the size; only
+ticking it there starts the download. Setup, status polling and the lookup of
+the program never download anything.
+
+| | What | Detail |
+|:-:|:--|:--|
+| 📌 | Version | sops **v3.13.3**, the official release from `github.com/getsops/sops` |
+| 🖥️ | Platforms | Linux on **amd64** (52.1 MB) and **arm64** (48.3 MB); other systems need sops installed by hand |
+| 🔒 | Verification | The SHA-256 checksum of each file is built into the integration and never fetched at runtime. A download that does not match is deleted |
+| 📁 | Location | `.storage/git_ha_ppens/sops`, executable by the Home Assistant user only |
+
+The program is looked up in this order: the configured **Path to the sops
+program** (if set, nothing else is used), then `sops` on the `PATH`, then the
+downloaded copy. The downloaded copy is used only while it still matches the
+pinned checksum, is a regular file owned by the Home Assistant user and is
+writable by no one else; a copy from an older pinned version must be
+downloaded again.
+
+> [!NOTE]
+> The downloaded copy is about 50 MB and is part of Home Assistant backups,
+> which include `.storage/`. A `.gitignore` next to it keeps it out of Git,
+> even if you track `.storage/`.
 
 #### 🔑 Back up the age key
 
