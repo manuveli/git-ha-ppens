@@ -1879,6 +1879,28 @@ class SopsManager:
                 raise
         return processed
 
+    async def encrypt_secrets(self, files: Sequence[str] | None = None) -> list[str]:
+        """Encrypt configured secrets to their sidecars on request.
+
+        Args:
+            files: Repository-relative plain secrets to encrypt; None encrypts
+                every configured secret that exists.
+
+        Returns the sidecar paths that were written.
+
+        Raises:
+            SopsConfigError: If a requested file is not an existing configured
+                secret inside the repository (naming every such file; nothing
+                is encrypted then).
+            SopsError: If encrypting fails.
+        """
+        if files is not None:
+            existing = await asyncio.to_thread(self.resolve_plain_secret_files)
+            self._reject_unknown_files(files, existing)
+        return await self.sync_secrets_to_encrypted(
+            list(dict.fromkeys(files)) if files is not None else None
+        )
+
     async def sync_encrypted_to_secrets(
         self,
         pairs: Sequence[tuple[str, str]] | None = None,
@@ -1941,6 +1963,7 @@ class SopsManager:
         async with self._encryption_lock:
             pairs = await asyncio.to_thread(self.resolve_encrypted_secret_files)
             if files is not None:
+                self._reject_unknown_files(files, [plain for _, plain in pairs])
                 wanted = set(files)
                 pairs = [pair for pair in pairs if pair[1] in wanted]
 
@@ -1966,27 +1989,56 @@ class SopsManager:
                     continue
                 outputs[plain_rel] = await self._decrypt_content(enc_rel, plain_rel)
 
+            # An entry without a sidecar records a plaintext that was never
+            # encrypted, such as one holding only comments.
             last_plain_hashes = {
                 plain_rel: entry["plain"]
                 for plain_rel, entry in self._hashes.items()
-                if plain_rel in outputs
+                if plain_rel in outputs and entry["sidecar"] is not None
             }
-            written = await _run_in_thread_to_completion(
-                functools.partial(
-                    self._write_unedited_secrets, outputs, last_plain_hashes
+            in_sync: list[str] = []
+            try:
+                return await _run_in_thread_to_completion(
+                    functools.partial(
+                        self._write_unedited_secrets,
+                        outputs,
+                        last_plain_hashes,
+                        in_sync,
+                    )
                 )
+            finally:
+                for plain_rel in in_sync:
+                    await self._record_hashes(
+                        plain_rel, outputs[plain_rel], contents[plain_rel][0]
+                    )
+
+    @staticmethod
+    def _reject_unknown_files(files: Sequence[str], known: Sequence[str]) -> None:
+        """Reject requested secret files that are not among ``known``.
+
+        Raises:
+            SopsConfigError: Naming every unknown file.
+        """
+        known_files = set(known)
+        unknown = [rel for rel in files if rel not in known_files]
+        if unknown:
+            raise SopsConfigError(
+                "These are not configured secret files inside the repository "
+                f"that can be processed: {', '.join(repr(rel) for rel in unknown)}"
             )
-            for plain_rel, output in outputs.items():
-                await self._record_hashes(plain_rel, output, contents[plain_rel][0])
-            return written
 
     def _write_unedited_secrets(
-        self, outputs: Mapping[str, bytes], last_plain_hashes: Mapping[str, str]
+        self,
+        outputs: Mapping[str, bytes],
+        last_plain_hashes: Mapping[str, str],
+        in_sync: list[str],
     ) -> list[str]:
         """Write decrypted secrets unless a plaintext holds an unencrypted edit.
 
         ``last_plain_hashes`` holds the SHA-256 of what was last encrypted
-        from or decrypted to each plaintext.
+        from or decrypted to each plaintext. ``in_sync`` receives each
+        plaintext as soon as it holds its decrypted content, also when a
+        later one fails.
 
         Raises:
             SopsDecryptionError: Before writing anything if a plaintext differs
@@ -2009,6 +2061,7 @@ class SopsManager:
                     f"Could not read '{plain_rel}': {err}"
                 ) from err
             if current == output:
+                in_sync.append(plain_rel)
                 continue
             if current is None or (
                 last_plain_hashes.get(plain_rel)
@@ -2034,6 +2087,7 @@ class SopsManager:
                 raise SopsDecryptionError(
                     f"Failed to write decrypted file '{plain_rel}': {err}"
                 ) from err
+            in_sync.append(plain_rel)
             _LOGGER.info("Decrypted %s", plain_rel)
         return to_write
 
