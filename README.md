@@ -370,8 +370,11 @@ password manager or another safe place.
 
 git-ha-ppens keeps the key in its config entry, that is in
 `.storage/core.config_entries`, which Home Assistant backups include.
-`.storage/` is excluded by the default `.gitignore`. Never track it in Git: the
-key would be committed next to the secrets it protects.
+`.storage/` is excluded by the default `.gitignore`. Do not track it in Git.
+While encryption is on, a file that holds the age key is not committed, and
+unpushed commits that hold it are not pushed. Diffs, including those sent to an
+AI agent, leave out plaintext secret files and redact age keys. None of this
+applies while encryption is off, although the key stays stored.
 
 > [!WARNING]
 > On a new instance or a fresh clone, a fresh Home Assistant installation
