@@ -393,6 +393,9 @@ class PreDeployCheckError(GitError):
         super().__init__(f"Pre-deploy check failed: {joined}")
 
 
+_AGE_SECRET_KEY = re.compile(r"AGE-SECRET-KEY-1[0-9A-Z]+")
+
+
 class SecretsError(GitError):
     """Raised when a SOPS/age secrets operation fails during a Git operation.
 
@@ -1466,8 +1469,74 @@ class GitManager:
             raise SecretsError(f"Could not encrypt secrets: {err}") from err
         return plain_paths
 
-    async def _assert_no_plain_secrets_staged(self) -> None:
-        """Unstage plaintext secrets that staging added to the index.
+    async def _find_age_key(self, *where: str) -> list[str]:
+        """Return the files holding the configured age key.
+
+        Args:
+            where: "--cached" for the index, or commits, whose results are
+                prefixed with "<commit>:".
+
+        Raises:
+            SecretsError: If the search itself fails, so that a failed search
+                never counts as "not found".
+        """
+        key = self._sops_manager.age_key
+        if not key:
+            return []
+        cached = ["--cached"] if where == ("--cached",) else []
+        commits = [] if cached else list(where)
+        try:
+            process = await asyncio.create_subprocess_exec(
+                "git", "-C", self._repo_path, "grep", *cached,
+                # The key goes through stdin, never onto the command line.
+                "-a", "-F", "-l", "-z", "-f", "-", *commits, "--",
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env={**os.environ, "LC_ALL": "C", **self._git_config_env()},
+            )
+            stdout, stderr = await process.communicate(f"{key}\n".encode())
+        except OSError as err:
+            raise SecretsError(f"Could not search for the age key: {err}") from err
+        # "git grep" exits with 1 when nothing matches.
+        if process.returncode not in (0, 1):
+            raise SecretsError(
+                "Could not search for the age key: "
+                + stderr.decode("utf-8", errors="replace").strip()
+            )
+        return [
+            name for name in stdout.decode("utf-8", errors="replace").split("\x00")
+            if name
+        ]
+
+    async def _assert_age_key_not_outgoing(self) -> None:
+        """Refuse a push of commits that hold the age key.
+
+        Raises:
+            SecretsError: If an unpushed commit holds the configured key.
+        """
+        commits = (
+            await self._run_git(
+                "log", "-m", "--text", "--format=%H", "-G", "AGE-SECRET-KEY-1",
+                "HEAD", "--not", "--remotes=origin",
+            )
+        ).split()
+        commits = list(dict.fromkeys(commits))
+        for offset in range(0, len(commits), 100):
+            found = await self._find_age_key(*commits[offset : offset + 100])
+            if not found:
+                continue
+            paths = sorted({name.partition(":")[2] for name in found})
+            raise SecretsError(
+                "Refusing to push: unpushed commits hold the age secret key in "
+                + ", ".join(paths)
+                + ". Remove those commits from the history, or set a new age key."
+            )
+
+    async def _assert_no_secrets_staged(self) -> None:
+        """Unstage secrets that staging added to the index.
+
+        These are plaintext secrets and files holding the age key.
 
         ``_protect_sops_plaintext_secrets`` ensures no plaintext secret was in
         the index before staging, so removing any found here restores its
@@ -1475,11 +1544,30 @@ class GitManager:
         not see, such as one created while staging.
 
         Raises:
-            SecretsError: If any plaintext secret was staged.
+            SecretsError: If a plaintext secret was staged, or the index holds
+                the age key.
         """
         staged = await self.get_tracked_plain_secrets()
         if not staged:
-            return
+            with_key = await self._find_age_key("--cached")
+            if not with_key:
+                return
+            # Unlike a secret, such a file may be tracked already, and
+            # "rm --cached" would stage its deletion.
+            literal = {"GIT_LITERAL_PATHSPECS": "1"}
+            if await self.has_commits():
+                await self._run_git(
+                    "reset", "-q", "--", *with_key, extra_env=literal
+                )
+            else:
+                await self._unstage_paths(with_key)
+            raise SecretsError(
+                "Refusing to commit: the age secret key is in "
+                + ", ".join(with_key)
+                + ". Add such files to .gitignore and remove tracked ones with "
+                "'git rm --cached'. A key that was already pushed must be "
+                "replaced."
+            )
         await self._unstage_paths(staged)
         raise SecretsError(
             "Refusing to commit: plaintext secret file(s) were not ignored by "
@@ -1538,7 +1626,7 @@ class GitManager:
             await self._run_git("add", "-u", "--", *tracked, extra_env=literal)
         if new:
             await self._run_git("add", "--", *new, extra_env=literal)
-        await self._assert_no_plain_secrets_staged()
+        await self._assert_no_secrets_staged()
         await self._run_git(
             "commit", "-m", "Auto: encrypt secrets before merging remote changes",
             "--", *changed,
@@ -1849,7 +1937,7 @@ class GitManager:
         # Stage all changes (respecting .gitignore)
         await self._stage_all_with_index_lock_recovery()
         if self._sops_manager is not None:
-            await self._assert_no_plain_secrets_staged()
+            await self._assert_no_secrets_staged()
         changed_files_output = await self._run_git(
             "diff", "--cached", "--name-only"
         )
@@ -1982,6 +2070,9 @@ class GitManager:
                 "Please set a valid remote URL in the integration options "
                 "(Settings → Devices & Services → git-ha-ppens → Configure)."
             )
+
+        if self._sops_manager is not None and await self.has_commits():
+            await self._assert_age_key_not_outgoing()
 
         branch = await self._run_git("rev-parse", "--abbrev-ref", "HEAD")
         has_upstream = await self._has_upstream()
@@ -2255,7 +2346,7 @@ class GitManager:
             if porcelain:
                 await self._run_git("add", "-A")
                 if self._sops_manager is not None:
-                    await self._assert_no_plain_secrets_staged()
+                    await self._assert_no_secrets_staged()
                 await self._run_git(
                     "commit", "-m",
                     "Backup: auto-saved before pull"
@@ -2748,44 +2839,51 @@ class GitManager:
 
     async def get_diff(self) -> str:
         """Get the current diff of uncommitted changes."""
-        try:
-            diff = await self._run_git("diff")
-            staged_diff = await self._run_git("diff", "--cached")
-            combined = ""
-            if diff:
-                combined += diff
-            if staged_diff:
-                if combined:
-                    combined += "\n"
-                combined += staged_diff
-            return combined
-        except GitError:
-            return ""
+        return await self._get_uncommitted_diff()
 
     async def get_ai_diff(self) -> str:
         """Get a context-free word diff optimized for AI summarization."""
-        word_diff_args = (
+        return await self._get_uncommitted_diff(
             "--no-ext-diff",
             "--no-color",
             "--unified=0",
             "--word-diff=porcelain",
             "--word-diff-regex=[[:alnum:]_./:@+-]+|[^[:space:]]",
         )
+
+    async def _get_uncommitted_diff(self, *options: str) -> str:
+        """Return the unstaged and staged changes, or "" if Git fails.
+
+        With SOPS enabled, plaintext secrets are left out and age keys are
+        redacted: the result is shown to users and sent to AI agents.
+        """
         try:
-            diff = await self._run_git("diff", *word_diff_args)
-            staged_diff = await self._run_git(
-                "diff", "--cached", *word_diff_args
-            )
-            combined = ""
-            if diff:
-                combined += diff
-            if staged_diff:
-                if combined:
-                    combined += "\n"
-                combined += staged_diff
-            return combined
+            parts = []
+            for source in ((), ("--cached",)):
+                exclude = await self._plain_secret_exclusions(*source)
+                parts.append(
+                    await self._run_git("diff", *source, *options, *exclude)
+                )
         except GitError:
             return ""
+        combined = "\n".join(part for part in parts if part)
+        if self._sops_manager is None:
+            return combined
+        return _AGE_SECRET_KEY.sub("AGE-SECRET-KEY-[REDACTED]", combined)
+
+    async def _plain_secret_exclusions(self, *source: str) -> list[str]:
+        """Return diff arguments that leave out changed plaintext secrets."""
+        if self._sops_manager is None:
+            return []
+        changed = await self._run_git(
+            "diff", *source, "--name-only", "--no-renames", "-z"
+        )
+        secrets = [
+            f":(exclude,top,literal){path}"
+            for path in changed.split("\x00")
+            if path and self.is_plain_secret_path(path)
+        ]
+        return ["--", *secrets] if secrets else []
 
     async def setup_gitignore(
         self,
@@ -2968,7 +3066,7 @@ class GitManager:
         await self._run_git("rm", "-r", "--cached", ".", check=False)
         await self._run_git("add", "-A")
         if self._sops_manager is not None:
-            await self._assert_no_plain_secrets_staged()
+            await self._assert_no_secrets_staged()
         _LOGGER.info("Re-applied .gitignore rules to tracked files")
 
     async def scan_for_secrets(self) -> list[dict[str, str]]:

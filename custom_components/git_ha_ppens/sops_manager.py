@@ -1627,6 +1627,11 @@ class SopsManager:
             or ".template." in name
         )
 
+    @property
+    def age_key(self) -> str:
+        """The configured age secret key, for keeping it out of Git."""
+        return self._age_key
+
     def is_plain_secret_path(self, relative_path: str) -> bool:
         """Return whether a repo-relative path names a configured plain secret.
 
