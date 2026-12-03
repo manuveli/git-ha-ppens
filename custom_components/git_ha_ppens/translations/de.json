@@ -450,6 +450,26 @@
     "gc": {
       "name": "Garbage-Collection",
       "description": "Entfernt übrig gebliebene temporäre Git-Dateien, die älter als zwei Wochen sind, und optimiert das Repository. Die Historie wird nie umgeschrieben."
+    },
+    "encrypt_secrets": {
+      "name": "Secrets verschlüsseln",
+      "description": "Verschlüsselt die konfigurierten Secret-Dateien mit SOPS in ihre verschlüsselten Kopien. Es wird nichts gestagt oder committet. Nur verfügbar, solange SOPS aktiviert ist.",
+      "fields": {
+        "files": {
+          "name": "Dateien",
+          "description": "Zu verschlüsselnde Secret-Dateien, relativ zum Repository. Sie müssen zu den konfigurierten Secret-Dateien passen. Leer verschlüsselt alle konfigurierten Secret-Dateien."
+        }
+      }
+    },
+    "decrypt_secrets": {
+      "name": "Secrets entschlüsseln",
+      "description": "Stellt die konfigurierten Secret-Dateien mit SOPS aus ihren verschlüsselten Kopien wieder her. Überschreibt keine Secret-Datei mit Änderungen, die noch nicht verschlüsselt sind. Nur verfügbar, solange SOPS aktiviert ist.",
+      "fields": {
+        "files": {
+          "name": "Dateien",
+          "description": "Wiederherzustellende Secret-Dateien, relativ zum Repository. Sie müssen zu den konfigurierten Secret-Dateien passen und eine verschlüsselte Kopie haben. Leer stellt alle konfigurierten Secret-Dateien mit verschlüsselter Kopie wieder her."
+        }
+      }
     }
   }
 }

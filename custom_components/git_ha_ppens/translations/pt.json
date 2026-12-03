@@ -430,6 +430,26 @@
     "gc": {
       "name": "Recolha de lixo",
       "description": "Remove ficheiros temporários restantes do Git com mais de duas semanas e otimiza o repositório. O histórico nunca é reescrito."
+    },
+    "encrypt_secrets": {
+      "name": "Encriptar segredos",
+      "description": "Encripta os ficheiros de segredos configurados nas suas cópias encriptadas com o SOPS. Nada é preparado nem confirmado. Só está disponível enquanto o SOPS estiver ativado.",
+      "fields": {
+        "files": {
+          "name": "Ficheiros",
+          "description": "Ficheiros de segredos a encriptar, relativos ao repositório. Têm de corresponder aos ficheiros de segredos configurados. Se vazio, todos os ficheiros de segredos configurados são encriptados."
+        }
+      }
+    },
+    "decrypt_secrets": {
+      "name": "Desencriptar segredos",
+      "description": "Restaura os ficheiros de segredos configurados a partir das suas cópias encriptadas com o SOPS. Recusa-se a substituir um ficheiro de segredos com alterações ainda não encriptadas. Só está disponível enquanto o SOPS estiver ativado.",
+      "fields": {
+        "files": {
+          "name": "Ficheiros",
+          "description": "Ficheiros de segredos a restaurar, relativos ao repositório. Têm de corresponder aos ficheiros de segredos configurados e ter uma cópia encriptada. Se vazio, todos os ficheiros de segredos configurados com cópia encriptada são restaurados."
+        }
+      }
     }
   }
 }

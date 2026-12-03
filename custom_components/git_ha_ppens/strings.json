@@ -450,6 +450,26 @@
     "gc": {
       "name": "Garbage Collection",
       "description": "Remove leftover temporary Git files older than two weeks and optimize the repository. History is never rewritten."
+    },
+    "encrypt_secrets": {
+      "name": "Encrypt Secrets",
+      "description": "Encrypt the configured secret files to their encrypted copies with SOPS. Nothing is staged or committed. Only offered while SOPS is enabled.",
+      "fields": {
+        "files": {
+          "name": "Files",
+          "description": "Secret files to encrypt, relative to the repository. They must match the configured secret files. If empty, every configured secret file is encrypted."
+        }
+      }
+    },
+    "decrypt_secrets": {
+      "name": "Decrypt Secrets",
+      "description": "Restore the configured secret files from their encrypted copies with SOPS. Refuses to overwrite a secret file with changes that are not encrypted yet. Only offered while SOPS is enabled.",
+      "fields": {
+        "files": {
+          "name": "Files",
+          "description": "Secret files to restore, relative to the repository. They must match the configured secret files and have an encrypted copy. If empty, every configured secret file with an encrypted copy is restored."
+        }
+      }
     }
   }
 }

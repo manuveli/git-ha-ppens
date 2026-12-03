@@ -430,6 +430,26 @@
     "gc": {
       "name": "Çöp toplama",
       "description": "İki haftadan eski artık geçici Git dosyalarını kaldırır ve depoyu optimize eder. Geçmiş asla yeniden yazılmaz."
+    },
+    "encrypt_secrets": {
+      "name": "Gizli bilgileri şifrele",
+      "description": "Yapılandırılmış gizli bilgi dosyalarını SOPS ile şifreli kopyalarına şifreler. Hiçbir şey hazırlanmaz veya commit edilmez. Yalnızca SOPS etkinken kullanılabilir.",
+      "fields": {
+        "files": {
+          "name": "Dosyalar",
+          "description": "Şifrelenecek gizli bilgi dosyaları, depoya göre. Yapılandırılmış gizli bilgi dosyalarıyla eşleşmelidir. Boş bırakılırsa tüm yapılandırılmış gizli bilgi dosyaları şifrelenir."
+        }
+      }
+    },
+    "decrypt_secrets": {
+      "name": "Gizli bilgilerin şifresini çöz",
+      "description": "Yapılandırılmış gizli bilgi dosyalarını SOPS ile şifreli kopyalarından geri yükler. Henüz şifrelenmemiş değişiklikler içeren bir gizli bilgi dosyasının üzerine yazmayı reddeder. Yalnızca SOPS etkinken kullanılabilir.",
+      "fields": {
+        "files": {
+          "name": "Dosyalar",
+          "description": "Geri yüklenecek gizli bilgi dosyaları, depoya göre. Yapılandırılmış gizli bilgi dosyalarıyla eşleşmeli ve şifreli bir kopyası olmalıdır. Boş bırakılırsa şifreli kopyası olan tüm yapılandırılmış gizli bilgi dosyaları geri yüklenir."
+        }
+      }
     }
   }
 }

@@ -433,6 +433,26 @@
     "gc": {
       "name": "Nettoyage Git (garbage collection)",
       "description": "Supprime les fichiers temporaires Git restants de plus de deux semaines et optimise le dépôt. L’historique n’est jamais réécrit."
+    },
+    "encrypt_secrets": {
+      "name": "Chiffrer les secrets",
+      "description": "Chiffre les fichiers de secrets configurés dans leurs copies chiffrées avec SOPS. Rien n’est indexé ni commité. Disponible uniquement tant que SOPS est activé.",
+      "fields": {
+        "files": {
+          "name": "Fichiers",
+          "description": "Fichiers de secrets à chiffrer, relatifs au dépôt. Ils doivent correspondre aux fichiers de secrets configurés. Si vide, tous les fichiers de secrets configurés sont chiffrés."
+        }
+      }
+    },
+    "decrypt_secrets": {
+      "name": "Déchiffrer les secrets",
+      "description": "Restaure les fichiers de secrets configurés à partir de leurs copies chiffrées avec SOPS. Refuse d’écraser un fichier de secrets contenant des modifications pas encore chiffrées. Disponible uniquement tant que SOPS est activé.",
+      "fields": {
+        "files": {
+          "name": "Fichiers",
+          "description": "Fichiers de secrets à restaurer, relatifs au dépôt. Ils doivent correspondre aux fichiers de secrets configurés et avoir une copie chiffrée. Si vide, tous les fichiers de secrets configurés ayant une copie chiffrée sont restaurés."
+        }
+      }
     }
   }
 }

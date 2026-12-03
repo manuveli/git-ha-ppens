@@ -11,7 +11,8 @@ from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
-from homeassistant.exceptions import ConfigEntryError
+from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 
@@ -25,6 +26,7 @@ from .commit_signing import (
     sync_commit_signing_issue,
 )
 from .const import (
+    ATTR_FILES,
     ATTR_MESSAGE,
     AUTH_SSH,
     AUTH_TOKEN,
@@ -67,8 +69,10 @@ from .const import (
     EVENT_SECRET_DETECTED,
     REPOSITORY_MAINTENANCE_INTERVAL,
     SERVICE_COMMIT,
+    SERVICE_DECRYPT_SECRETS,
     SERVICE_DIFF,
     SERVICE_DISCARD_CHANGES,
+    SERVICE_ENCRYPT_SECRETS,
     SERVICE_FETCH,
     SERVICE_GC,
     SERVICE_PULL,
@@ -104,6 +108,7 @@ from .repository_layout import (
     create_repository_layout_issue_from_error,
     delete_unsafe_repository_layout_issue,
 )
+from .sops_manager import SopsError
 from .tracked_secrets import (
     async_create_sops_manager,
     create_tracked_secrets_issue_from_error,
@@ -127,6 +132,13 @@ SERVICE_COMMIT_SCHEMA = vol.Schema(
 # Garbage collection takes no parameters; unknown keys (for example an
 # "aggressive" flag) are rejected instead of being silently ignored.
 SERVICE_GC_SCHEMA = vol.Schema({})
+
+SERVICE_SECRETS_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_FILES): vol.All(cv.ensure_list, [cv.string]),
+    }
+)
+SOPS_SERVICES = (SERVICE_ENCRYPT_SECRETS, SERVICE_DECRYPT_SECRETS)
 
 BUTTON_ENTITY_ID_MIGRATION_NOTIFICATION_ID = (
     f"{DOMAIN}_button_entity_id_migration"
@@ -681,6 +693,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Register services
     _register_services(hass, entry)
+    _sync_sops_services(hass)
 
     # Measure the repository once right after setup. Auto-GC is never started
     # here; it waits for the first timer tick so it cannot slow down startup.
@@ -746,6 +759,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id, None)
+        _sync_sops_services(hass)
 
         # Remove services if no more entries
         if not hass.data[DOMAIN]:
@@ -798,6 +812,71 @@ async def _async_apply_gitignore(
         _LOGGER.warning("Failed to apply .gitignore: %s", err)
         return not isinstance(err, SecretsError)
     return True
+
+
+def _sops_coordinator(hass: HomeAssistant) -> GitHaPpensCoordinator | None:
+    """Return the coordinator of the first loaded entry with SOPS enabled."""
+    for data in hass.data.get(DOMAIN, {}).values():
+        if (
+            isinstance(data, dict)
+            and "coordinator" in data
+            and data["coordinator"].git_manager.sops_enabled
+        ):
+            return data["coordinator"]
+    return None
+
+
+@callback
+def _sync_sops_services(hass: HomeAssistant) -> None:
+    """Offer the SOPS services exactly while an entry with SOPS is loaded."""
+    if _sops_coordinator(hass) is None:
+        for service in SOPS_SERVICES:
+            if hass.services.has_service(DOMAIN, service):
+                hass.services.async_remove(DOMAIN, service)
+        return
+    if hass.services.has_service(DOMAIN, SERVICE_ENCRYPT_SECRETS):
+        return
+
+    def _coordinator() -> GitHaPpensCoordinator:
+        coordinator = _sops_coordinator(hass)
+        if coordinator is None:
+            raise HomeAssistantError("No git-ha-ppens instance has SOPS enabled")
+        return coordinator
+
+    async def async_handle_encrypt_secrets(call: ServiceCall) -> None:
+        """Encrypt secrets to their sidecars without staging anything."""
+        try:
+            encrypted = await _coordinator().async_encrypt_secrets(
+                call.data.get(ATTR_FILES) or None
+            )
+        except SopsError as err:
+            _LOGGER.error("Encrypting secrets failed: %s", err)
+            raise HomeAssistantError(f"Encrypting secrets failed: {err}") from err
+        _LOGGER.info("Encrypted secrets: %s", ", ".join(encrypted) or "none")
+
+    async def async_handle_decrypt_secrets(call: ServiceCall) -> None:
+        """Decrypt secrets from their sidecars."""
+        try:
+            decrypted = await _coordinator().async_decrypt_secrets(
+                call.data.get(ATTR_FILES) or None
+            )
+        except SopsError as err:
+            _LOGGER.error("Decrypting secrets failed: %s", err)
+            raise HomeAssistantError(f"Decrypting secrets failed: {err}") from err
+        _LOGGER.info("Decrypted secrets: %s", ", ".join(decrypted) or "none")
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_ENCRYPT_SECRETS,
+        async_handle_encrypt_secrets,
+        schema=SERVICE_SECRETS_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_DECRYPT_SECRETS,
+        async_handle_decrypt_secrets,
+        schema=SERVICE_SECRETS_SCHEMA,
+    )
 
 
 def _register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:

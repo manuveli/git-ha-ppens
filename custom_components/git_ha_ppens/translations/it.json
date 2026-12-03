@@ -430,6 +430,26 @@
     "gc": {
       "name": "Garbage collection",
       "description": "Rimuove i file temporanei Git rimasti più vecchi di due settimane e ottimizza il repository. La cronologia non viene mai riscritta."
+    },
+    "encrypt_secrets": {
+      "name": "Cifra i segreti",
+      "description": "Cifra i file di segreti configurati nelle loro copie cifrate con SOPS. Nulla viene preparato o committato. Disponibile solo mentre SOPS è attivo.",
+      "fields": {
+        "files": {
+          "name": "File",
+          "description": "File di segreti da cifrare, relativi al repository. Devono corrispondere ai file di segreti configurati. Se vuoto, vengono cifrati tutti i file di segreti configurati."
+        }
+      }
+    },
+    "decrypt_secrets": {
+      "name": "Decifra i segreti",
+      "description": "Ripristina i file di segreti configurati dalle loro copie cifrate con SOPS. Si rifiuta di sovrascrivere un file di segreti con modifiche non ancora cifrate. Disponibile solo mentre SOPS è attivo.",
+      "fields": {
+        "files": {
+          "name": "File",
+          "description": "File di segreti da ripristinare, relativi al repository. Devono corrispondere ai file di segreti configurati e avere una copia cifrata. Se vuoto, vengono ripristinati tutti i file di segreti configurati con una copia cifrata."
+        }
+      }
     }
   }
 }

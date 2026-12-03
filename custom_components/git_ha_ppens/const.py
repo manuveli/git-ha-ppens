@@ -126,6 +126,9 @@ EVENT_SECRET_DETECTED: Final = f"{DOMAIN}_secret_detected"
 EVENT_CHECK_FAILED: Final = f"{DOMAIN}_check_failed"
 EVENT_RESTORE: Final = f"{DOMAIN}_restore"
 EVENT_GC: Final = f"{DOMAIN}_gc"
+EVENT_SOPS_ENCRYPTED: Final = f"{DOMAIN}_sops_encrypted"
+EVENT_SOPS_DECRYPTED: Final = f"{DOMAIN}_sops_decrypted"
+EVENT_SOPS_ERROR: Final = f"{DOMAIN}_sops_error"
 
 # Repairs
 REPAIR_STALE_INDEX_LOCK: Final = "stale_index_lock"
@@ -254,9 +257,12 @@ SERVICE_FETCH: Final = "fetch"
 SERVICE_DIFF: Final = "diff"
 SERVICE_DISCARD_CHANGES: Final = "discard_changes"
 SERVICE_GC: Final = "gc"
+SERVICE_ENCRYPT_SECRETS: Final = "encrypt_secrets"
+SERVICE_DECRYPT_SECRETS: Final = "decrypt_secrets"
 
 # Service parameters
 ATTR_MESSAGE: Final = "message"
+ATTR_FILES: Final = "files"
 
 # Base entity IDs. Entry-specific helpers below keep technical IDs independent
 # from areas, device names, and localized entity display names.

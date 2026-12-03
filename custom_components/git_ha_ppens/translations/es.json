@@ -433,6 +433,26 @@
     "gc": {
       "name": "Recolección de basura",
       "description": "Elimina archivos temporales sobrantes de Git con más de dos semanas de antigüedad y optimiza el repositorio. El historial nunca se reescribe."
+    },
+    "encrypt_secrets": {
+      "name": "Cifrar secretos",
+      "description": "Cifra los archivos de secretos configurados en sus copias cifradas con SOPS. No se prepara ni se confirma nada. Solo disponible mientras SOPS está activado.",
+      "fields": {
+        "files": {
+          "name": "Archivos",
+          "description": "Archivos de secretos que cifrar, relativos al repositorio. Deben coincidir con los archivos de secretos configurados. Si se deja vacío, se cifran todos los archivos de secretos configurados."
+        }
+      }
+    },
+    "decrypt_secrets": {
+      "name": "Descifrar secretos",
+      "description": "Restaura los archivos de secretos configurados desde sus copias cifradas con SOPS. Se niega a sobrescribir un archivo de secretos con cambios que aún no están cifrados. Solo disponible mientras SOPS está activado.",
+      "fields": {
+        "files": {
+          "name": "Archivos",
+          "description": "Archivos de secretos que restaurar, relativos al repositorio. Deben coincidir con los archivos de secretos configurados y tener una copia cifrada. Si se deja vacío, se restauran todos los archivos de secretos configurados con copia cifrada."
+        }
+      }
     }
   }
 }

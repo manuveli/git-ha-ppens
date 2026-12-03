@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -29,6 +29,9 @@ from .const import (
     EVENT_PULL,
     EVENT_PUSH,
     EVENT_RESTORE,
+    EVENT_SOPS_DECRYPTED,
+    EVENT_SOPS_ENCRYPTED,
+    EVENT_SOPS_ERROR,
     STORAGE_KEY_PREFIX,
     STORAGE_LAST_FETCH_TIME,
     STORAGE_LAST_GC_TIME,
@@ -64,6 +67,7 @@ from .repository_layout import (
     async_ensure_repository_layout_safe,
     create_repository_layout_issue_from_error,
 )
+from .sops_manager import SopsConfigError, SopsError, SopsManager
 from .tracked_secrets import (
     async_sync_tracked_secrets_issue,
     create_tracked_secrets_issue_from_error,
@@ -648,6 +652,56 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
         )
         await self.async_request_refresh()
         return discarded_files
+
+    async def async_encrypt_secrets(
+        self, files: Sequence[str] | None = None
+    ) -> list[str]:
+        """Encrypt configured secrets to their sidecars; return the sidecars written.
+
+        Nothing is staged or committed.
+        """
+        return await self._async_run_sops_operation(
+            "encrypt",
+            EVENT_SOPS_ENCRYPTED,
+            lambda sops_manager: sops_manager.encrypt_secrets(files),
+        )
+
+    async def async_decrypt_secrets(
+        self, files: Sequence[str] | None = None
+    ) -> list[str]:
+        """Decrypt configured secrets from their sidecars; return the files written."""
+        return await self._async_run_sops_operation(
+            "decrypt",
+            EVENT_SOPS_DECRYPTED,
+            lambda sops_manager: sops_manager.decrypt_secrets(files),
+        )
+
+    async def _async_run_sops_operation(
+        self,
+        operation: str,
+        success_event: str,
+        run: Callable[[SopsManager], Awaitable[list[str]]],
+    ) -> list[str]:
+        """Run a SOPS operation under the Git lock and publish its result.
+
+        Raises:
+            SopsError: If SOPS is not enabled or the operation fails.
+        """
+        try:
+            sops_manager = self.git_manager.sops_manager
+            if sops_manager is None:
+                raise SopsConfigError("SOPS is not enabled.")
+            async with self.git_lock:
+                files = await run(sops_manager)
+        except SopsError as err:
+            self.hass.bus.async_fire(
+                EVENT_SOPS_ERROR, {"operation": operation, "error": str(err)}
+            )
+            raise
+
+        self.hass.bus.async_fire(success_event, {"files": files})
+        await self.async_request_refresh()
+        return files
 
     async def async_restore_snapshot(
         self,
