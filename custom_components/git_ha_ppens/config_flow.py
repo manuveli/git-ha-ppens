@@ -359,7 +359,11 @@ class GitHaPpensOptionsFlow(OptionsFlow):
         self._generated_sops_data: dict[str, Any] | None = None
         # Settings that replace encrypted copies, until that is confirmed
         self._pending_sops_data: dict[str, Any] | None = None
-        self._pending_sops_stored_key = ""
+        # The submitted form, the entry's settings and the files to replace,
+        # as they were when the confirmation was asked
+        self._pending_sops_input: dict[str, Any] = {}
+        self._pending_sops_settings: dict[str, Any] = {}
+        self._pending_sops_check: SidecarCheck | None = None
         self._sops_replaced_files = ""
 
     async def async_step_init(
@@ -525,13 +529,25 @@ class GitHaPpensOptionsFlow(OptionsFlow):
                 {CONF_SOPS_AGE_KEY: "sops_key_cannot_decrypt"}, user_input
             )
         if check.differing:
-            self._pending_sops_data = values
-            self._pending_sops_stored_key = self._config_entry.data.get(
-                CONF_SOPS_AGE_KEY, ""
-            )
-            self._sops_replaced_files = format_tracked_paths(check.differing)
-            return self._async_show_sops_replace_secrets()
+            self._pending_sops_settings = {
+                key: self._config_entry.data.get(key, default)
+                for key, default in _SOPS_DEFAULTS.items()
+            }
+            return self._async_ask_sops_replacement(values, user_input, check)
         return self._async_save_sops(values)
+
+    def _async_ask_sops_replacement(
+        self,
+        values: dict[str, Any],
+        user_input: dict[str, Any],
+        check: SidecarCheck,
+    ) -> ConfigFlowResult:
+        """Keep the settings until the differing files are confirmed."""
+        self._pending_sops_data = values
+        self._pending_sops_input = user_input
+        self._pending_sops_check = check
+        self._sops_replaced_files = format_tracked_paths(check.differing)
+        return self._async_show_sops_replace_secrets()
 
     def _async_show_sops_replace_secrets(self) -> ConfigFlowResult:
         """Ask whether local secret files replace their encrypted copies."""
@@ -552,16 +568,32 @@ class GitHaPpensOptionsFlow(OptionsFlow):
         if user_input is None or _SOPS_REPLACE_ENCRYPTED not in user_input:
             return self._async_show_sops_replace_secrets()
         values, self._pending_sops_data = self._pending_sops_data, None
-        # Another flow may have enabled SOPS or stored a key meanwhile.
-        current = self._config_entry.data
-        if current.get(CONF_SOPS_ENABLED, False) or current.get(
-            CONF_SOPS_AGE_KEY, ""
-        ) != self._pending_sops_stored_key:
+        # A secret or sidecar may have changed while the step was open.
+        check = (
+            await self._async_check_sidecars(values, values[CONF_SOPS_AGE_KEY])
+            if user_input[_SOPS_REPLACE_ENCRYPTED]
+            else None
+        )
+        # Another flow may have changed the settings meanwhile.
+        if self._sops_changes(self._pending_sops_settings):
             return self._async_show_sops_form({"base": "sops_settings_changed"})
-        if not user_input[_SOPS_REPLACE_ENCRYPTED]:
+        if check is None:
             return self.async_abort(
                 reason="sops_replace_not_confirmed",
                 description_placeholders={"files": self._sops_replaced_files},
+            )
+        if check.undecryptable:
+            return self._async_show_sops_form(
+                {CONF_SOPS_AGE_KEY: "sops_key_cannot_decrypt"},
+                self._pending_sops_input,
+            )
+        confirmed = self._pending_sops_check
+        if check.differing and (
+            check.differing != confirmed.differing
+            or check.differing_digests != confirmed.differing_digests
+        ):
+            return self._async_ask_sops_replacement(
+                values, self._pending_sops_input, check
             )
         return self._async_save_sops(values)
 

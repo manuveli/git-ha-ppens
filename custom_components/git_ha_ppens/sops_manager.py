@@ -449,6 +449,8 @@ class SidecarCheck(NamedTuple):
     undecryptable: list[str]
     # The plaintext exists and differs from what the sidecar holds
     differing: list[str]
+    # Hashes of each differing plaintext and sidecar, to notice later changes
+    differing_digests: list[tuple[str, str]]
 
 
 # --- SOPS Manager Class ---
@@ -1491,8 +1493,9 @@ class SopsManager:
         pairs = await asyncio.to_thread(self.resolve_encrypted_secret_files)
         undecryptable: list[str] = []
         differing: list[str] = []
+        differing_digests: list[tuple[str, str]] = []
         if not self._age_key:
-            return SidecarCheck([plain for _, plain in pairs], [], [])
+            return SidecarCheck([plain for _, plain in pairs], [], [], [])
         for enc_rel, plain_rel in pairs:
             try:
                 sidecar, current = await asyncio.to_thread(
@@ -1512,7 +1515,18 @@ class SopsManager:
                 and not self._cached_match(plain_rel, current, sidecar)
             ):
                 differing.append(plain_rel)
-        return SidecarCheck([plain for _, plain in pairs], undecryptable, differing)
+                differing_digests.append(
+                    (
+                        hashlib.sha256(current).hexdigest(),
+                        hashlib.sha256(sidecar).hexdigest(),
+                    )
+                )
+        return SidecarCheck(
+            [plain for _, plain in pairs],
+            undecryptable,
+            differing,
+            differing_digests,
+        )
 
     async def decrypt_file(
         self,
