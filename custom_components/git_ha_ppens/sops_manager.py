@@ -18,6 +18,7 @@ import re
 import secrets
 import shutil
 import stat
+import tempfile
 from typing import Awaitable, Callable, Final, Mapping, Sequence, TypeVar
 
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
@@ -271,6 +272,29 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
     return re.compile("".join(out) + r"\Z", re.IGNORECASE)
 
 
+# Variables that let sops find age identities other than the configured key
+_AMBIENT_AGE_KEY_VARIABLES: Final = (
+    "SOPS_AGE_KEY_FILE",
+    "SOPS_AGE_KEY_CMD",
+    "SOPS_AGE_SSH_PRIVATE_KEY_FILE",
+    "SOPS_AGE_SSH_PRIVATE_KEY_CMD",
+)
+_empty_home: str | None = None
+
+
+def _empty_sops_home() -> str:
+    """Return a private empty directory to use as sops' home.
+
+    sops also reads keys.txt from the user's configuration directory and SSH
+    keys from ~/.ssh, which would let a key other than the configured one
+    decrypt.
+    """
+    global _empty_home
+    if _empty_home is None or not os.path.isdir(_empty_home):
+        _empty_home = tempfile.mkdtemp(prefix="git_ha_ppens_sops_home_")
+    return _empty_home
+
+
 class _SecretLoader(yaml.SafeLoader):
     """SafeLoader that keeps custom tags such as !include as part of a value."""
 
@@ -471,9 +495,16 @@ class SopsManager:
         through identical process handling and error reporting.
         """
         cmd = [str(bin_path), *args]
+        home = await asyncio.to_thread(_empty_sops_home)
         env = {
-            **os.environ,
+            **{
+                name: value
+                for name, value in os.environ.items()
+                if name not in _AMBIENT_AGE_KEY_VARIABLES
+            },
             "LC_ALL": "C",
+            "HOME": home,
+            "XDG_CONFIG_HOME": home,
         }
         if self._age_key:
             env["SOPS_AGE_KEY"] = self._age_key
