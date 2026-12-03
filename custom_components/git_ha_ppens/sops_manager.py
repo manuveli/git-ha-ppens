@@ -1296,6 +1296,12 @@ class SopsManager:
             if current != output_bytes:
 
                 def _write_secret() -> None:
+                    # Checked in the writing thread: SOPS took a while, and a
+                    # secret saved meanwhile must not be replaced.
+                    if _read_if_file(plain_file) != current:
+                        raise SopsDecryptionError(
+                            "it was saved while being decrypted and was left as it is"
+                        )
                     plain_file.parent.mkdir(parents=True, exist_ok=True)
                     self._replace_with_private_file(plain_file, output_bytes)
 
