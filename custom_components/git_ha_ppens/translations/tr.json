@@ -188,7 +188,7 @@
       },
       "sops_key_generated": {
         "title": "Yeni age anahtarınızı yedekleyin",
-        "description": "Yeni bir age anahtar çifti oluşturuldu. **Gizli anahtar yalnızca bu seferlik gösterilir.** Devam etmeden önce bir parola yöneticisine veya başka güvenli bir yere kaydedin. Bu anahtar olmadan deponuzdaki şifreli gizli bilgilerin şifresi çözülemez, örneğin Home Assistant'ı yeniden kurduktan sonra.\n\nGizli anahtar:\n```\n{secret_key}\n```\n\nAlıcı (açık anahtar):\n```\n{recipient}\n```\n\nŞifrelemeyi bu anahtarla açmak için gönderin."
+        "description": "Yeni bir age anahtar çifti oluşturuldu. **Gizli anahtar yalnızca bu seferlik gösterilir.** Devam etmeden önce bir parola yöneticisine veya başka güvenli bir yere kaydedin. Bu anahtar olmadan deponuzdaki şifreli gizli bilgilerin şifresi çözülemez, örneğin Home Assistant'ı yeniden kurduktan sonra.\n\nGizli anahtar:\n\n`{secret_key}`\n\nAlıcı (açık anahtar):\n\n`{recipient}`\n\nŞifrelemeyi bu anahtarla açmak için gönderin."
       },
       "sops_replace_secrets": {
         "title": "Şifrelenmiş gizli bilgiler değiştirilsin mi?",

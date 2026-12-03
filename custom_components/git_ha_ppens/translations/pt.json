@@ -188,7 +188,7 @@
       },
       "sops_key_generated": {
         "title": "Faz uma cópia de segurança da nova chave age",
-        "description": "Foi gerado um novo par de chaves age. **Esta é a única vez que a chave secreta é mostrada.** Guarda-a num gestor de palavras-passe ou noutro local seguro antes de continuares. Sem ela, os segredos encriptados no teu repositório não podem ser desencriptados, por exemplo depois de voltares a instalar o Home Assistant.\n\nChave secreta:\n```\n{secret_key}\n```\n\nDestinatário (chave pública):\n```\n{recipient}\n```\n\nSubmete para ativar a encriptação com esta chave."
+        "description": "Foi gerado um novo par de chaves age. **Esta é a única vez que a chave secreta é mostrada.** Guarda-a num gestor de palavras-passe ou noutro local seguro antes de continuares. Sem ela, os segredos encriptados no teu repositório não podem ser desencriptados, por exemplo depois de voltares a instalar o Home Assistant.\n\nChave secreta:\n\n`{secret_key}`\n\nDestinatário (chave pública):\n\n`{recipient}`\n\nSubmete para ativar a encriptação com esta chave."
       },
       "sops_replace_secrets": {
         "title": "Substituir os segredos encriptados?",

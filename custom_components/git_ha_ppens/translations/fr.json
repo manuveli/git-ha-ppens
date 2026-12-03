@@ -191,7 +191,7 @@
       },
       "sops_key_generated": {
         "title": "Sauvegardez votre nouvelle clé age",
-        "description": "Une nouvelle paire de clés age a été générée. **La clé secrète n’est affichée qu’une seule fois.** Enregistrez-la dans un gestionnaire de mots de passe ou à un autre endroit sûr avant de continuer. Sans elle, les secrets chiffrés de votre dépôt ne peuvent pas être déchiffrés, par exemple après une réinstallation de Home Assistant.\n\nClé secrète :\n```\n{secret_key}\n```\n\nDestinataire (clé publique) :\n```\n{recipient}\n```\n\nValidez pour activer le chiffrement avec cette clé."
+        "description": "Une nouvelle paire de clés age a été générée. **La clé secrète n’est affichée qu’une seule fois.** Enregistrez-la dans un gestionnaire de mots de passe ou à un autre endroit sûr avant de continuer. Sans elle, les secrets chiffrés de votre dépôt ne peuvent pas être déchiffrés, par exemple après une réinstallation de Home Assistant.\n\nClé secrète :\n\n`{secret_key}`\n\nDestinataire (clé publique) :\n\n`{recipient}`\n\nValidez pour activer le chiffrement avec cette clé."
       },
       "sops_replace_secrets": {
         "title": "Remplacer les secrets chiffrés ?",

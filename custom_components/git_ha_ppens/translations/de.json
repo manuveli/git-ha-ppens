@@ -208,7 +208,7 @@
       },
       "sops_key_generated": {
         "title": "Sichere deinen neuen age-Schlüssel",
-        "description": "Ein neues age-Schlüsselpaar wurde erzeugt. **Der geheime Schlüssel wird nur dieses eine Mal angezeigt.** Speichere ihn in einem Passwortmanager oder an einem anderen sicheren Ort, bevor du fortfährst. Ohne ihn lassen sich die verschlüsselten Secrets in deinem Repository nicht entschlüsseln, zum Beispiel nach einer Neuinstallation von Home Assistant.\n\nGeheimer Schlüssel:\n```\n{secret_key}\n```\n\nEmpfänger (öffentlicher Schlüssel):\n```\n{recipient}\n```\n\nSende das Formular ab, um die Verschlüsselung mit diesem Schlüssel einzuschalten."
+        "description": "Ein neues age-Schlüsselpaar wurde erzeugt. **Der geheime Schlüssel wird nur dieses eine Mal angezeigt.** Speichere ihn in einem Passwortmanager oder an einem anderen sicheren Ort, bevor du fortfährst. Ohne ihn lassen sich die verschlüsselten Secrets in deinem Repository nicht entschlüsseln, zum Beispiel nach einer Neuinstallation von Home Assistant.\n\nGeheimer Schlüssel:\n\n`{secret_key}`\n\nEmpfänger (öffentlicher Schlüssel):\n\n`{recipient}`\n\nSende das Formular ab, um die Verschlüsselung mit diesem Schlüssel einzuschalten."
       },
       "sops_replace_secrets": {
         "title": "Verschlüsselte Secrets ersetzen?",

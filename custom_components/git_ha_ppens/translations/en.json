@@ -200,7 +200,7 @@
       },
       "sops_key_generated": {
         "title": "Back up your new age key",
-        "description": "A new age key pair was generated. **This is the only time the secret key is shown.** Store it in a password manager or another safe place before you continue. Without it, the encrypted secrets in your repository cannot be decrypted, for example after setting up Home Assistant again.\n\nSecret key:\n```\n{secret_key}\n```\n\nRecipient (public key):\n```\n{recipient}\n```\n\nSubmit to turn on encryption with this key."
+        "description": "A new age key pair was generated. **This is the only time the secret key is shown.** Store it in a password manager or another safe place before you continue. Without it, the encrypted secrets in your repository cannot be decrypted, for example after setting up Home Assistant again.\n\nSecret key:\n\n`{secret_key}`\n\nRecipient (public key):\n\n`{recipient}`\n\nSubmit to turn on encryption with this key."
       },
       "sops_replace_secrets": {
         "title": "Replace the encrypted secrets?",

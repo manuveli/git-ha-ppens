@@ -188,7 +188,7 @@
       },
       "sops_key_generated": {
         "title": "Fai un backup della nuova chiave age",
-        "description": "È stata generata una nuova coppia di chiavi age. **Questa è l’unica volta in cui la chiave segreta viene mostrata.** Salvala in un gestore di password o in un altro luogo sicuro prima di continuare. Senza di essa i segreti cifrati nel tuo repository non possono essere decifrati, per esempio dopo aver reinstallato Home Assistant.\n\nChiave segreta:\n```\n{secret_key}\n```\n\nDestinatario (chiave pubblica):\n```\n{recipient}\n```\n\nInvia per attivare la crittografia con questa chiave."
+        "description": "È stata generata una nuova coppia di chiavi age. **Questa è l’unica volta in cui la chiave segreta viene mostrata.** Salvala in un gestore di password o in un altro luogo sicuro prima di continuare. Senza di essa i segreti cifrati nel tuo repository non possono essere decifrati, per esempio dopo aver reinstallato Home Assistant.\n\nChiave segreta:\n\n`{secret_key}`\n\nDestinatario (chiave pubblica):\n\n`{recipient}`\n\nInvia per attivare la crittografia con questa chiave."
       },
       "sops_replace_secrets": {
         "title": "Sostituire i segreti cifrati?",

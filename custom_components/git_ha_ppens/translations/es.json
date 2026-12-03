@@ -191,7 +191,7 @@
       },
       "sops_key_generated": {
         "title": "Guarda una copia de tu nueva clave age",
-        "description": "Se ha generado un nuevo par de claves age. **Esta es la única vez que se muestra la clave secreta.** Guárdala en un gestor de contraseñas u otro lugar seguro antes de continuar. Sin ella, los secretos cifrados de tu repositorio no se pueden descifrar, por ejemplo después de volver a instalar Home Assistant.\n\nClave secreta:\n```\n{secret_key}\n```\n\nDestinatario (clave pública):\n```\n{recipient}\n```\n\nEnvía el formulario para activar el cifrado con esta clave."
+        "description": "Se ha generado un nuevo par de claves age. **Esta es la única vez que se muestra la clave secreta.** Guárdala en un gestor de contraseñas u otro lugar seguro antes de continuar. Sin ella, los secretos cifrados de tu repositorio no se pueden descifrar, por ejemplo después de volver a instalar Home Assistant.\n\nClave secreta:\n\n`{secret_key}`\n\nDestinatario (clave pública):\n\n`{recipient}`\n\nEnvía el formulario para activar el cifrado con esta clave."
       },
       "sops_replace_secrets": {
         "title": "¿Reemplazar los secretos cifrados?",
