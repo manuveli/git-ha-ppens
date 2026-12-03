@@ -18,7 +18,7 @@ import re
 import secrets
 import shutil
 import stat
-from typing import Callable, Final, Mapping, Sequence, TypeVar
+from typing import Awaitable, Callable, Final, Mapping, Sequence, TypeVar
 
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -63,6 +63,10 @@ class SopsEncryptionError(SopsError):
 
 class SopsDecryptionError(SopsError):
     """Raised when file decryption fails or produces invalid YAML."""
+
+
+class SopsConflictError(SopsError):
+    """Raised when a secret and its sidecar changed independently."""
 
 
 # --- X25519 & BIP 173 Bech32 for Age Keys ---
@@ -267,6 +271,12 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
     return re.compile("".join(out) + r"\Z", re.IGNORECASE)
 
 
+def _git_blob_id(content: bytes) -> str:
+    """Return the object ID Git gives a file with this content (SHA-1 repos)."""
+    header = b"blob %d\0" % len(content)
+    return hashlib.sha1(header + content, usedforsecurity=False).hexdigest()
+
+
 def _read_if_file(path: Path) -> bytes | None:
     """Return a file's content, or None if it is not a regular file."""
     return path.read_bytes() if path.is_file() else None
@@ -330,6 +340,8 @@ class SopsManager:
         # Per plain secret: the SHA-256 of the plaintext and of its sidecar
         # when one was last written from or decrypted to the other.
         self._hashes: dict[str, dict[str, str | None]] = self._load_hashes()
+        # Set by GitManager: whether HEAD's history holds a blob at a path
+        self.is_committed: Callable[[str, str], Awaitable[bool]] | None = None
         # Keeps encryption from running with the old recipient during a rotation
         self._encryption_lock = asyncio.Lock()
 
@@ -587,6 +599,16 @@ class SopsManager:
 
             self._age_key = new_key
             self._age_recipient = new_recipient
+            for enc_rel, plain_rel in pairs.items():
+                entry = self._hashes.get(plain_rel)
+                old_hash = hashlib.sha256(originals[enc_rel][0]).hexdigest()
+                if entry is not None and entry["sidecar"] == old_hash:
+                    new_sidecar = await asyncio.to_thread(
+                        (self._repo_path / enc_rel).read_bytes
+                    )
+                    entry["sidecar"] = hashlib.sha256(new_sidecar).hexdigest()
+                    entry["blob"] = _git_blob_id(new_sidecar)
+            await self._save_hashes()
             _LOGGER.info("Rotated the age key of: %s", sidecars)
             return sidecars
 
@@ -801,7 +823,11 @@ class SopsManager:
         if not isinstance(data, dict):
             return {}
         return {
-            rel: {"plain": entry["plain"], "sidecar": entry.get("sidecar")}
+            rel: {
+                "plain": entry["plain"],
+                "sidecar": entry.get("sidecar"),
+                "blob": entry.get("blob"),
+            }
             for rel, entry in data.items()
             if isinstance(entry, dict)
             and isinstance(entry.get("plain"), str)
@@ -813,13 +839,18 @@ class SopsManager:
     ) -> None:
         """Remember that a plaintext and its sidecar hold the same secret.
 
-        The cache only saves work: losing it never loses an edit, so a write
-        failure is logged and otherwise ignored.
+        This is the base that tells which side changed later. Without it the
+        plaintext counts as the current one.
         """
         self._hashes[plain_relative_path] = {
             "plain": hashlib.sha256(plain).hexdigest(),
             "sidecar": hashlib.sha256(sidecar).hexdigest() if sidecar is not None else None,
+            "blob": _git_blob_id(sidecar) if sidecar is not None else None,
         }
+        await self._save_hashes()
+
+    async def _save_hashes(self) -> None:
+        """Write the hash cache; a failure is logged and otherwise ignored."""
         content = json.dumps(self._hashes)
 
         def _write() -> None:
@@ -1023,11 +1054,28 @@ class SopsManager:
             await self._record_hashes(plain_relative_path, content_bytes, None)
             return False
 
-        if sidecar_bytes is not None and await self._sidecar_holds(
-            plain_relative_path, content_bytes, target_rel, sidecar_bytes
-        ):
-            await self._record_hashes(plain_relative_path, content_bytes, sidecar_bytes)
-            return False
+        if sidecar_bytes is not None:
+            if await self._sidecar_holds(
+                plain_relative_path, content_bytes, target_rel, sidecar_bytes
+            ):
+                await self._record_hashes(
+                    plain_relative_path, content_bytes, sidecar_bytes
+                )
+                return False
+            if await self._sidecar_moved(
+                plain_relative_path, target_rel, sidecar_bytes
+            ):
+                # Encrypting would put older content over what Git brought in.
+                if not self._plain_unchanged(plain_relative_path, content_bytes):
+                    raise SopsConflictError(
+                        f"'{plain_relative_path}' and its encrypted copy "
+                        f"'{target_rel}' both changed since they were last in sync. "
+                        "Nothing was overwritten. To keep the local file, delete "
+                        f"'{target_rel}'. To keep the encrypted copy, delete "
+                        f"'{plain_relative_path}' and pull."
+                    )
+                await self.decrypt_file(target_rel, plain_relative_path)
+                return False
 
         temp_enc = await asyncio.to_thread(self._temp_path, enc_file.name)
 
@@ -1112,6 +1160,60 @@ class SopsManager:
         if entry is None or entry["sidecar"] != hashlib.sha256(sidecar).hexdigest():
             return None
         return entry["plain"] == hashlib.sha256(content).hexdigest()
+
+    async def _sidecar_moved(
+        self, plain_relative_path: str, enc_relative_path: str, sidecar: bytes
+    ) -> bool:
+        """Return whether Git moved a sidecar on from the last sync.
+
+        Only a committed state counts as that base: a sidecar that was written
+        but never committed and then reset holds nothing newer than the
+        plaintext. False without a cache entry or a way to ask Git.
+        """
+        entry = self._hashes.get(plain_relative_path)
+        if entry is None or entry["sidecar"] == hashlib.sha256(sidecar).hexdigest():
+            return False
+        if entry["sidecar"] is None:
+            return True
+        if self.is_committed is None or entry.get("blob") is None:
+            return False
+        return await self.is_committed(enc_relative_path, entry["blob"])
+
+    def _plain_unchanged(self, plain_relative_path: str, content: bytes) -> bool:
+        """Return whether a plaintext is still the one that was last in sync."""
+        entry = self._hashes.get(plain_relative_path)
+        return entry is not None and entry["plain"] == hashlib.sha256(content).hexdigest()
+
+    async def adopt_changed_sidecars(self) -> None:
+        """Decrypt sidecars that moved while their plaintext stayed as it was.
+
+        Covers changes that arrived without being decrypted, such as an
+        interrupted pull or Git commands run outside the integration. A secret
+        edited as well is left for encryption to report.
+
+        Raises:
+            SopsError: If a sidecar or secret cannot be read or decrypted.
+        """
+        async with self._encryption_lock:
+            pairs = await asyncio.to_thread(self.resolve_encrypted_secret_files)
+            for enc_rel, plain_rel in pairs:
+                if plain_rel not in self._hashes:
+                    continue
+
+                def _read_pair() -> tuple[bytes, bytes | None]:
+                    return (
+                        (self._repo_path / enc_rel).read_bytes(),
+                        _read_if_file(self._repo_path / plain_rel),
+                    )
+
+                try:
+                    sidecar, plain = await asyncio.to_thread(_read_pair)
+                except OSError as err:
+                    raise SopsError(f"Could not read '{plain_rel}': {err}") from err
+                if (
+                    plain is None or self._plain_unchanged(plain_rel, plain)
+                ) and await self._sidecar_moved(plain_rel, enc_rel, sidecar):
+                    await self.decrypt_file(enc_rel, plain_rel)
 
     async def _sidecar_holds(
         self,

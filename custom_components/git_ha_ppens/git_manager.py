@@ -470,6 +470,8 @@ class GitManager:
         self._signing_key_path = signing_key_path or None
         self._signing_failure: str | None = None
         self._sops_manager = sops_manager
+        if sops_manager is not None:
+            sops_manager.is_committed = self._is_in_history
 
     @property
     def repo_path(self) -> str:
@@ -1363,6 +1365,16 @@ class GitManager:
             )
         return tracked
 
+    async def _is_in_history(self, path: str, blob_id: str) -> bool:
+        """Return whether HEAD's history holds ``blob_id`` at ``path``."""
+        commit = await self._run_git(
+            "log", "-1", "-m", "--full-history", "--format=%H",
+            f"--find-object={blob_id}", "HEAD", "--", path,
+            check=False,
+            extra_env={"GIT_LITERAL_PATHSPECS": "1"},
+        )
+        return bool(commit)
+
     async def _unstage_paths(self, paths: Sequence[str]) -> None:
         """Remove paths from the index in batches, keeping them on disk."""
         for offset in range(0, len(paths), 100):
@@ -1541,7 +1553,12 @@ class GitManager:
         """
         if self._sops_manager is None:
             return None
+        # A tracked plaintext secret refuses the operation untouched.
+        tracked = await self.get_tracked_plain_secrets()
         try:
+            if not tracked:
+                # Before the snapshot, so it does not count as a saved edit.
+                await self._sops_manager.adopt_changed_sidecars()
             return await asyncio.to_thread(self._sops_manager.backup_plain_secrets)
         except (SopsError, OSError) as err:
             raise SecretsError(
