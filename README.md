@@ -351,8 +351,9 @@ write every secret file that is missing.
 Entering a different key later re-encrypts the encrypted copies for it and
 commits them. If the stored key cannot decrypt the encrypted copies, for
 example because a wrong key was entered on a new instance, a key that decrypts
-all of them replaces the stored key without re-encrypting anything, whether
-encryption is on or off.
+all of them replaces the stored key, whether encryption is on or off. The
+replaced key's recipient is removed from `.sops.yaml` and from the encrypted
+copies that list it.
 
 Turning encryption off keeps the stored key and changes no files; the SOPS
 services and sensors are removed until you turn it on again. While it is off,
@@ -414,9 +415,15 @@ git-ha-ppens with SOPS enabled, so back them up there first.
   the remote only re-encrypted the same value.
 - Changing the key does not rewrite history: earlier commits stay readable only
   with the old key, so keep the old key as long as you need that history.
-- When a stored key that cannot decrypt the encrypted copies is replaced, its
-  recipient stays in `.sops.yaml`, so later commits are also encrypted for
-  it. Remove it from `.sops.yaml` by hand if that key is lost or unwanted.
+- If a secret file and its encrypted copy both changed since they were last in
+  sync, for example after a `git pull` outside Home Assistant followed by a
+  local edit, nothing is overwritten. Delete the one you do not want to keep
+  and commit again.
+- A secret file is refused if decrypting its encrypted copy would not give the
+  same values: unquoted dates, times, very large numbers, words such as `yes`
+  or `off`, numbers such as `400.0`, and tags such as `!include` or
+  `!env_var`. It is also refused if any value would stay unencrypted, because
+  of `.sops.yaml` rules or a key ending in `_unencrypted`.
 - The key is stored in the config entry (see above).
 - `sops` runs with an empty home directory and ignores age keys found on the
   host; the configured key is the only age key it uses. If your `.sops.yaml`
