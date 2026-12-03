@@ -184,7 +184,7 @@
           "sops_age_key": "Começa por AGE-SECRET-KEY-1. A chave guardada nunca é mostrada aqui; deixa o campo vazio para a manter.",
           "sops_age_recipient": "Começa por age1. Deixa-o inalterado para o derivar da chave.",
           "sops_secrets_files": "Um caminho ou padrão glob relativo ao repositório por linha, por exemplo `secrets.yaml` ou `esphome/secrets.yaml`. Deixa vazio para usar os valores predefinidos.",
-          "sops_binary_path": "Caminho absoluto do executável sops. Deixa vazio para usar o sops do PATH.",
+          "sops_binary_path": "Caminho absoluto do executável sops. Deixa vazio para usar o sops do PATH. Se não existir aí, é usado um sops transferido aqui.",
           "sops_download": "Só é necessário se o sops não estiver instalado. Abre uma confirmação à parte que indica a versão, a origem e o tamanho antes de transferir o que quer que seja. Nada mais deste formulário é guardado."
         }
       },

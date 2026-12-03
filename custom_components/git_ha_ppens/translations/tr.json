@@ -184,7 +184,7 @@
           "sops_age_key": "AGE-SECRET-KEY-1 ile başlar. Kayıtlı anahtar burada asla gösterilmez; korumak için alanı boş bırakın.",
           "sops_age_recipient": "age1 ile başlar. Anahtardan türetilmesi için değiştirmeden bırakın.",
           "sops_secrets_files": "Her satıra depoya göreli bir yol veya glob deseni, örneğin `secrets.yaml` ya da `esphome/secrets.yaml`. Varsayılanlar için boş bırakın.",
-          "sops_binary_path": "sops yürütülebilir dosyasının mutlak yolu. PATH içindeki sops'u kullanmak için boş bırakın.",
+          "sops_binary_path": "sops yürütülebilir dosyasının mutlak yolu. PATH içindeki sops'u kullanmak için boş bırakın. Orada yoksa buradan indirilen sops kullanılır.",
           "sops_download": "Yalnızca sops kurulu değilse gerekir. Herhangi bir şey indirilmeden önce sürümü, kaynağı ve boyutu gösteren ayrı bir onay açar. Bu formdaki başka hiçbir şey kaydedilmez."
         }
       },
