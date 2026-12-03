@@ -418,6 +418,12 @@ git-ha-ppens with SOPS enabled, so back them up there first.
   recipient stays in `.sops.yaml`, so later commits are also encrypted for
   it. Remove it from `.sops.yaml` by hand if that key is lost or unwanted.
 - The key is stored in the config entry (see above).
+- `sops` runs with an empty home directory and ignores age keys found on the
+  host; the configured key is the only age key it uses. If your `.sops.yaml`
+  lists additional PGP or KMS recipients, `sops` does not find their keyrings or
+  credentials in your home directory. Provide them through environment variables
+  of the Home Assistant process, such as `GNUPGHOME` or
+  `AWS_SHARED_CREDENTIALS_FILE`.
 - When git-ha-ppens rewrites an existing `.sops.yaml` (to add your recipient or
   change the key), comments in it are lost.
 - On a new instance, secret files that differ from their encrypted copies
