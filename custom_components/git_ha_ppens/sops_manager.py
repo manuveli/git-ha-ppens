@@ -14,6 +14,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import posixpath
 import re
 import secrets
 import shutil
@@ -1675,9 +1676,15 @@ class SopsManager:
     def is_plain_secret_path(self, relative_path: str) -> bool:
         """Return whether a repo-relative path names a configured plain secret.
 
-        Only the path string is examined, so the file need not exist.
+        Only the path string is examined, so the file need not exist. The
+        path must be relative and normalized, as Git reports it.
         """
-        if ".." in relative_path.split("/"):
+        if (
+            not relative_path
+            or relative_path.startswith("/")
+            or posixpath.normpath(relative_path) != relative_path
+            or ".." in relative_path.split("/")
+        ):
             return False
         if self._is_excluded_secret_path(relative_path):
             return False
@@ -2038,8 +2045,7 @@ class SopsManager:
         if unknown:
             raise SopsConfigError(
                 "These are not configured secret files inside the repository "
-                f"that can be processed: {', '.join(repr(rel) for rel in unknown)}",
-                files=unknown,
+                f"that can be processed: {', '.join(repr(rel) for rel in unknown)}"
             )
 
     def _write_unedited_secrets(

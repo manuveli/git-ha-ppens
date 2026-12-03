@@ -717,15 +717,16 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
     ) -> list[str]:
         """Run a SOPS operation under the Git lock and publish its result.
 
-        The error event names the affected files, or else the requested ones;
-        the error message only reaches the caller.
+        The error event names the affected files, or else the requested ones
+        that are configured secrets; the error message, which may quote any
+        requested name, only reaches the caller.
 
         Raises:
             SopsError: If SOPS is not enabled or the operation fails,
                 including file system errors it did not wrap itself.
         """
+        sops_manager = self.git_manager.sops_manager
         try:
-            sops_manager = self.git_manager.sops_manager
             if sops_manager is None:
                 raise SopsConfigError("SOPS is not enabled.")
             async with self.git_lock:
@@ -734,9 +735,13 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
                 except (OSError, UnicodeDecodeError) as err:
                     raise SopsError(f"Could not {operation} secrets: {err}") from err
         except SopsError as err:
+            affected = err.files or [
+                rel
+                for rel in requested or []
+                if sops_manager is not None and sops_manager.is_plain_secret_path(rel)
+            ]
             self.hass.bus.async_fire(
-                EVENT_SOPS_ERROR,
-                {"operation": operation, "files": err.files or list(requested or [])},
+                EVENT_SOPS_ERROR, {"operation": operation, "files": affected}
             )
             await self.async_request_refresh()
             raise
