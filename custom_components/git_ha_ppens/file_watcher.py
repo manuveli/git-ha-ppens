@@ -410,5 +410,14 @@ class GitFileWatcher:
                     "Periodic check found uncommitted changes (watchdog fallback)"
                 )
                 await self._async_auto_commit_inner()
+            elif (
+                self._git_manager.sops_enabled
+                and await self._git_manager.has_unsynced_secrets()
+            ):
+                # Plaintext secrets are ignored, so neither the watcher nor
+                # "git status" sees a change to one alone. Committing
+                # encrypts it into its sidecar.
+                _LOGGER.debug("Periodic check found changed SOPS secrets")
+                await self._async_auto_commit_inner()
         except GitError:
             pass

@@ -14,11 +14,13 @@ import json
 import logging
 import os
 from pathlib import Path
+import platform
 import posixpath
 import re
 import secrets
 import shutil
 import stat
+import sys
 import tempfile
 from typing import Awaitable, Callable, Final, Mapping, NamedTuple, Sequence, TypeVar
 
@@ -28,6 +30,10 @@ import yaml
 
 from .const import (
     DEFAULT_SOPS_SECRETS_FILES,
+    SOPS_DOWNLOAD_ASSETS,
+    SOPS_DOWNLOAD_FILENAME,
+    SOPS_DOWNLOAD_URL,
+    SOPS_DOWNLOAD_VERSION,
     SOPS_ENC_EXTENSION,
 )
 
@@ -45,6 +51,11 @@ _BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 # HRP prefixes for age
 AGE_SECRET_KEY_HRP: Final = "AGE-SECRET-KEY-"
 AGE_RECIPIENT_HRP: Final = "age"
+
+# A sops run holds the Git lock, so a hanging binary must not block every
+# later commit, pull or push. Encrypting or decrypting a secrets file takes
+# well under a second; the limit only catches a process that never returns.
+SOPS_TIMEOUT_SECONDS: Final = 120
 
 # SOPS quotes excerpts of the input it cannot parse, which may be plaintext.
 _QUOTED_EXCERPT = re.compile(r"`[^`]*`|'[^']*'|\"[^\"]*\"")
@@ -248,12 +259,140 @@ def _is_executable_file(path: Path) -> bool:
     return path.is_file() and os.access(path, os.X_OK)
 
 
-def find_sops_binary(custom_path: str = "") -> Path:
-    """Locate the SOPS executable at the configured path or on PATH.
+class SopsAsset(NamedTuple):
+    """The pinned sops release asset for this platform."""
+
+    url: str
+    sha256: str
+    size: int
+
+
+# Release asset architecture by platform.machine()
+_SOPS_DOWNLOAD_ARCHES: Final = {
+    "x86_64": "amd64",
+    "amd64": "amd64",
+    "aarch64": "arm64",
+    "arm64": "arm64",
+}
+
+
+def sops_download_asset() -> SopsAsset | None:
+    """Return the pinned sops asset for this host, or None if there is none."""
+    if not sys.platform.startswith("linux"):
+        return None
+    arch = _SOPS_DOWNLOAD_ARCHES.get(platform.machine().lower())
+    if arch is None:
+        return None
+    sha256, size = SOPS_DOWNLOAD_ASSETS[arch]
+    url = SOPS_DOWNLOAD_URL.format(version=SOPS_DOWNLOAD_VERSION, arch=arch)
+    return SopsAsset(url, sha256, size)
+
+
+def downloaded_sops_path(storage_dir: Path) -> Path:
+    """Return where the options flow stores the downloaded sops binary."""
+    return storage_dir / SOPS_DOWNLOAD_FILENAME
+
+
+# Per downloaded copy: the identity it was last checked with, and the result.
+_download_identities: dict[Path, tuple[tuple[int, ...], bool]] = {}
+
+
+def _download_problem(info: os.stat_result, asset: SopsAsset) -> str | None:
+    """Return why a downloaded copy with these attributes is not used."""
+    if not stat.S_ISREG(info.st_mode):
+        return "it is not a regular file"
+    if info.st_uid != os.getuid():
+        return "it is owned by another user"
+    if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        return "others can write to it"
+    if info.st_size != asset.size:
+        return f"it has {info.st_size} bytes, expected {asset.size}"
+    return None
+
+
+def _is_verified_download(path: Path) -> bool:
+    """Return whether path is the pinned sops binary, written by this install.
+
+    The copy must be a regular file, not a link, owned by this user, writable
+    by nobody else, executable here, and have the pinned size and SHA-256. A
+    copy from an older pinned version therefore no longer counts. The result
+    is remembered for the file's identity (inode, size, mtime and ctime), so
+    an unchanged copy is not hashed again and a rejected one is reported once;
+    any change to the file checks it again.
+    """
+    asset = sops_download_asset()
+    if asset is None:
+        return False
+    try:
+        # Non-blocking, so that a FIFO at the path cannot hang the thread.
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        _download_identities.pop(path, None)
+        return False
+    except OSError as err:
+        return _remember_download_check(
+            path, (-1, err.errno or 0), f"it cannot be opened: {err}"
+        )
+    identity: tuple[int, ...] | None = None
+    try:
+        info = os.fstat(fd)
+        identity = (
+            info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+        )
+        known = _download_identities.get(path)
+        if known is not None and known[0] == identity:
+            return known[1]
+        problem = _download_problem(info, asset)
+        if problem is None and not os.access(path, os.X_OK):
+            problem = "it cannot be executed here, for example on a noexec mount"
+        if problem is None:
+            problem = _hash_problem(fd, asset)
+    except OSError as err:
+        return _remember_download_check(path, identity, f"it cannot be read: {err}")
+    finally:
+        os.close(fd)
+    return _remember_download_check(path, identity, problem)
+
+
+def _hash_problem(fd: int, asset: SopsAsset) -> str | None:
+    """Return why the open regular file fd does not hold the pinned binary."""
+    digest = hashlib.sha256()
+    while block := os.read(fd, 1 << 20):
+        digest.update(block)
+    if digest.hexdigest() != asset.sha256:
+        return "it does not match the pinned SHA-256"
+    return None
+
+
+def _remember_download_check(
+    path: Path, identity: tuple[int, ...] | None, problem: str | None
+) -> bool:
+    """Store a check result; log a problem once per identity. Return ok."""
+    known = _download_identities.get(path)
+    if identity is not None:
+        _download_identities[path] = (identity, problem is None)
+    if problem is None:
+        return True
+    if identity is None or known is None or known[0] != identity:
+        _LOGGER.warning("Not using the downloaded sops at %s: %s", path, problem)
+    return False
+
+
+def verified_downloaded_sops(storage_dir: Path) -> Path | None:
+    """Return the downloaded sops binary if the lookup would use it."""
+    downloaded = downloaded_sops_path(storage_dir)
+    return downloaded if _is_verified_download(downloaded) else None
+
+
+def find_sops_binary(custom_path: str = "", storage_dir: Path | None = None) -> Path:
+    """Locate the SOPS executable; never downloads it.
 
     Args:
         custom_path: User-configured path to the sops executable. When set,
-            PATH is not searched.
+            nothing else is searched.
+        storage_dir: The integration's .storage folder. When given and sops is
+            not on PATH, a copy the options flow downloaded there is used if
+            it still passes verification.
 
     Raises:
         SopsBinaryNotFoundError: If no executable is found.
@@ -269,6 +408,11 @@ def find_sops_binary(custom_path: str = "") -> Path:
     which_sops = shutil.which("sops")
     if which_sops:
         return Path(which_sops)
+
+    if storage_dir is not None:
+        downloaded = verified_downloaded_sops(storage_dir)
+        if downloaded is not None:
+            return downloaded
 
     raise SopsBinaryNotFoundError(
         "SOPS executable not found on PATH. Install SOPS or configure the path to its binary."
@@ -362,6 +506,27 @@ def _parse_secret(content: bytes, content_type: str) -> object:
         raise SopsEncryptionError("the file could not be parsed") from err
 
 
+def _same_secret(first: bytes, second: bytes, content_type: str) -> bool:
+    """Return whether two plaintexts hold the same secret data.
+
+    SOPS writes YAML and JSON back in its own formatting, so a plaintext
+    written by hand rarely equals what decrypting returns byte for byte.
+    Comparing the parsed data, as _verify_new_sidecar() does, keeps an
+    unchanged secret from being encrypted again. Other content types and
+    anything that cannot be parsed are compared byte for byte.
+    """
+    if first == second:
+        return True
+    if content_type not in ("yaml", "json"):
+        return False
+    try:
+        return _parse_secret(first, content_type) == _parse_secret(
+            second, content_type
+        )
+    except SopsEncryptionError:
+        return False
+
+
 def _readable_entry(sidecar: bytes, envelope_type: str) -> str | None:
     """Return what a sidecar leaves unencrypted, or None if nothing.
 
@@ -402,10 +567,15 @@ def _readable_entry(sidecar: bytes, envelope_type: str) -> str | None:
     return _search(document, "")
 
 
-def _git_blob_id(content: bytes) -> str:
-    """Return the object ID Git gives a file with this content (SHA-1 repos)."""
-    header = b"blob %d\0" % len(content)
-    return hashlib.sha1(header + content, usedforsecurity=False).hexdigest()
+def _git_blob_id(content: bytes, object_format: str = "sha1") -> str:
+    """Return the object ID Git gives a file with this content.
+
+    ``object_format`` is the repository's hash algorithm, "sha1" or "sha256".
+    """
+    data = b"blob %d\0" % len(content) + content
+    if object_format == "sha256":
+        return hashlib.sha256(data).hexdigest()
+    return hashlib.sha1(data, usedforsecurity=False).hexdigest()
 
 
 def _read_if_file(path: Path) -> bytes | None:
@@ -484,8 +654,11 @@ class SopsManager:
         # Per plain secret: the SHA-256 of the plaintext and of its sidecar
         # when one was last written from or decrypted to the other.
         self._hashes: dict[str, dict[str, str | None]] = self._load_hashes()
-        # Set by GitManager: whether HEAD's history holds a blob at a path
-        self.is_committed: Callable[[str, str], Awaitable[bool]] | None = None
+        # Set by GitManager: whether HEAD's history holds a blob at a path,
+        # given its object ID per hash algorithm ("sha1", "sha256")
+        self.is_committed: (
+            Callable[[str, Mapping[str, str | None]], Awaitable[bool]] | None
+        ) = None
         # Keeps encryption from running with the old recipient during a rotation
         self._encryption_lock = asyncio.Lock()
 
@@ -498,13 +671,19 @@ class SopsManager:
 
     async def get_binary_path(self) -> Path:
         """Get or discover the SOPS binary path."""
-        if self._cached_binary_path and await asyncio.to_thread(
-            _is_executable_file, self._cached_binary_path
-        ):
-            return self._cached_binary_path
+        cached = self._cached_binary_path
+        if cached is not None:
+            # A downloaded copy is verified again whenever it changed.
+            check = (
+                _is_verified_download
+                if cached == downloaded_sops_path(self._storage_dir)
+                else _is_executable_file
+            )
+            if await asyncio.to_thread(check, cached):
+                return cached
 
         self._cached_binary_path = await asyncio.to_thread(
-            find_sops_binary, self._custom_binary_path
+            find_sops_binary, self._custom_binary_path, self._storage_dir
         )
         return self._cached_binary_path
 
@@ -535,6 +714,7 @@ class SopsManager:
         self,
         bin_path: Path,
         *args: str,
+        age_key: str | None = None,
     ) -> bytes:
         """Execute SOPS binary with sanitized environment; return raw stdout bytes.
 
@@ -565,9 +745,13 @@ class SopsManager:
             "HOME": home,
             "XDG_CONFIG_HOME": home,
         }
-        if self._age_key:
-            env["SOPS_AGE_KEY"] = self._age_key
+        # age_key replaces the configured key for a single run, such as the
+        # throwaway key of find_unencryptable_secret().
+        key = self._age_key if age_key is None else age_key
+        if key:
+            env["SOPS_AGE_KEY"] = key
 
+        process: asyncio.subprocess.Process | None = None
         try:
             process = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -576,10 +760,24 @@ class SopsManager:
                 cwd=str(self._repo_path),
                 env=env,
             )
-            stdout_bytes, stderr_bytes = await process.communicate()
+            try:
+                stdout_bytes, stderr_bytes = await asyncio.wait_for(
+                    process.communicate(), SOPS_TIMEOUT_SECONDS
+                )
+            except TimeoutError as err:
+                raise SopsError(
+                    f"SOPS did not finish within {SOPS_TIMEOUT_SECONDS} seconds "
+                    "and was stopped"
+                ) from err
         except OSError as err:
             raise SopsError(f"Failed to execute SOPS binary: {err}") from err
         finally:
+            # A timed out or cancelled run must not keep running in the
+            # background, holding the decrypted secret in its output pipe.
+            if process is not None and process.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    process.kill()
+                await asyncio.shield(process.wait())
             await asyncio.to_thread(home_dir.cleanup)
 
         if process.returncode != 0:
@@ -821,6 +1019,7 @@ class SopsManager:
                     )
                     entry["sidecar"] = hashlib.sha256(new_sidecar).hexdigest()
                     entry["blob"] = _git_blob_id(new_sidecar)
+                    entry["blob_sha256"] = _git_blob_id(new_sidecar, "sha256")
             await self._save_hashes()
             _LOGGER.info("Rotated the age key of: %s", sidecars)
             return sidecars
@@ -1040,6 +1239,7 @@ class SopsManager:
                 "plain": entry["plain"],
                 "sidecar": entry.get("sidecar"),
                 "blob": entry.get("blob"),
+                "blob_sha256": entry.get("blob_sha256"),
             }
             for rel, entry in data.items()
             if isinstance(entry, dict)
@@ -1058,7 +1258,12 @@ class SopsManager:
         self._hashes[plain_relative_path] = {
             "plain": hashlib.sha256(plain).hexdigest(),
             "sidecar": hashlib.sha256(sidecar).hexdigest() if sidecar is not None else None,
+            # Git's object ID for the sidecar, for SHA-1 and SHA-256
+            # repositories; GitManager picks the one its repository uses.
             "blob": _git_blob_id(sidecar) if sidecar is not None else None,
+            "blob_sha256": (
+                _git_blob_id(sidecar, "sha256") if sidecar is not None else None
+            ),
         }
         await self._save_hashes()
 
@@ -1210,9 +1415,13 @@ class SopsManager:
         return git_dir / f"{file_name}.{os.getpid()}.{secrets.token_hex(8)}.tmp"
 
     def _replace_with_private_file(self, target: Path, content: bytes) -> None:
-        """Atomically replace ``target`` with a file only the owner can read.
+        """Atomically replace ``target``, keeping its permissions.
 
-        The temporary file is created with restricted permissions and removed
+        A new file can only be read by its owner. An existing file keeps its
+        mode, as restore_plain_secrets_backup() does, so a secret another
+        program reads (for example ESPHome under another user) stays
+        readable. The temporary file is created with restricted permissions,
+        widened only to the mode the replaced file already had, and removed
         again if writing or replacing fails.
 
         Raises:
@@ -1221,8 +1430,14 @@ class SopsManager:
         """
         temp_file = self._temp_path(target.name)
         try:
+            try:
+                mode: int | None = stat.S_IMODE(os.stat(target).st_mode)
+            except FileNotFoundError:
+                mode = None
             fd = os.open(temp_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with open(fd, "wb") as f:
+                if mode is not None:
+                    os.fchmod(f.fileno(), mode)
                 f.write(content)
             temp_file.replace(target)
         finally:
@@ -1407,6 +1622,82 @@ class SopsManager:
                 "as !include and !env_var are not supported."
             )
 
+    async def find_unencryptable_secret(self) -> str | None:
+        """Return why a configured secret would be refused, or None.
+
+        Checked before SOPS is enabled, so the user fixes a value right away
+        instead of finding the secret held back after a commit. Each YAML or
+        JSON secret is encrypted with a throwaway key and without
+        .sops.yaml, decrypted again and compared, the way encryption does it.
+        Nothing in the repository or the hash cache is written. Only file
+        names are returned, never values.
+
+        Raises:
+            SopsError: If sops cannot be found or run at all.
+        """
+        plain_paths = await asyncio.to_thread(self.resolve_plain_secret_files)
+        candidates = [
+            path
+            for path in plain_paths
+            if self._sops_content_type(path) in ("yaml", "json")
+        ]
+        if not candidates:
+            return None
+        bin_path = await self.get_binary_path()
+        throwaway_key, throwaway_recipient = generate_age_keypair()
+        for plain_rel in candidates:
+            content_type = self._sops_content_type(plain_rel)
+            content = await asyncio.to_thread(
+                _read_if_file, self._repo_path / plain_rel
+            )
+            if content is None or await self._is_empty_yaml(plain_rel, content):
+                continue
+            config = await asyncio.to_thread(self._temp_path, "sops-check-config")
+            sidecar = await asyncio.to_thread(self._temp_path, "sops-check")
+
+            def _write_empty_config(path: Path = config) -> None:
+                path.write_bytes(b"")
+
+            try:
+                await asyncio.to_thread(_write_empty_config)
+                await self._exec_sops(
+                    bin_path,
+                    "--config", str(config),
+                    "--encrypt",
+                    "--age", throwaway_recipient,
+                    "--input-type", content_type,
+                    "--output-type", content_type,
+                    "--output", str(sidecar),
+                    str(self._repo_path / plain_rel),
+                )
+                decrypted = await self._exec_sops(
+                    bin_path,
+                    "--config", str(config),
+                    "--decrypt",
+                    "--input-type", content_type,
+                    "--output-type", content_type,
+                    str(sidecar),
+                    age_key=throwaway_key,
+                )
+                before = await asyncio.to_thread(_parse_secret, content, content_type)
+                after = await asyncio.to_thread(_parse_secret, decrypted, content_type)
+            except SopsEncryptionError:
+                return f"{plain_rel}: the file could not be parsed"
+            except SopsError as err:
+                return f"{plain_rel}: {self._redact_output(str(err))}"
+            finally:
+                await asyncio.to_thread(_remove_temp_file, config)
+                await asyncio.to_thread(_remove_temp_file, sidecar)
+            if before != after:
+                return (
+                    f"{plain_rel}: values would change when decrypted. Quote "
+                    "dates, times, large numbers and words such as yes or off, "
+                    "and write numbers without needless decimals (400 instead "
+                    "of 400.0). Tags such as !include and !env_var are not "
+                    "supported."
+                )
+        return None
+
     async def _is_empty_yaml(self, plain_relative_path: str, content: bytes) -> bool:
         """Return whether a YAML secret is empty or holds only comments."""
         if self._sops_content_type(plain_relative_path) != "yaml":
@@ -1442,9 +1733,12 @@ class SopsManager:
             return False
         if entry["sidecar"] is None:
             return True
-        if self.is_committed is None or entry.get("blob") is None:
+        if self.is_committed is None:
             return False
-        return await self.is_committed(enc_relative_path, entry["blob"])
+        return await self.is_committed(
+            enc_relative_path,
+            {"sha1": entry.get("blob"), "sha256": entry.get("blob_sha256")},
+        )
 
     def _plain_unchanged(self, plain_relative_path: str, content: bytes) -> bool:
         """Return whether a plaintext is still the one that was last in sync."""
@@ -1456,7 +1750,9 @@ class SopsManager:
 
         Covers changes that arrived without being decrypted, such as an
         interrupted pull or Git commands run outside the integration. A secret
-        edited as well is left for encryption to report.
+        edited as well is left for encryption to report. A sidecar whose
+        plaintext never existed here, as in a fresh clone or after setting
+        up a new instance, is decrypted too; there is nothing to overwrite.
 
         Raises:
             SopsError: If a sidecar or secret cannot be read or decrypted.
@@ -1465,6 +1761,15 @@ class SopsManager:
             pairs = await asyncio.to_thread(self.resolve_encrypted_secret_files)
             for enc_rel, plain_rel in pairs:
                 if plain_rel not in self._hashes:
+                    if not self._age_key:
+                        continue
+                    missing = await asyncio.to_thread(
+                        lambda rel=plain_rel: not os.path.lexists(
+                            self._repo_path / rel
+                        )
+                    )
+                    if missing:
+                        await self.decrypt_file(enc_rel, plain_rel, expected=None)
                     continue
 
                 def _read_pair() -> tuple[bytes, bytes | None]:
@@ -1481,6 +1786,30 @@ class SopsManager:
                     plain is None or self._plain_unchanged(plain_rel, plain)
                 ) and await self._sidecar_moved(plain_rel, enc_rel, sidecar):
                     await self.decrypt_file(enc_rel, plain_rel, expected=plain)
+
+    async def unsynced_secrets(self) -> list[str]:
+        """Return the secrets that changed since they were last encrypted.
+
+        Plaintext secrets are ignored by Git, so a change to one alone never
+        shows up in "git status". Only hashes are compared; SOPS is not run.
+        A secret that was never encrypted counts as changed.
+        """
+
+        def _check() -> list[str]:
+            changed = []
+            for plain_rel in self.resolve_plain_secret_files():
+                content = _read_if_file(self._repo_path / plain_rel)
+                if content is not None and not self._plain_unchanged(
+                    plain_rel, content
+                ):
+                    changed.append(plain_rel)
+            return changed
+
+        try:
+            return await asyncio.to_thread(_check)
+        except (OSError, SopsError) as err:
+            _LOGGER.debug("Could not check secrets for changes: %s", err)
+            return []
 
     async def prefer_plaintext(self, plain_relative_paths: Sequence[str]) -> None:
         """Let these plaintexts replace their sidecars on the next encryption.
@@ -1511,11 +1840,14 @@ class SopsManager:
         enc_relative_path: str,
         sidecar: bytes,
     ) -> bool:
-        """Return whether a sidecar holds exactly ``content``.
+        """Return whether a sidecar holds the secret in ``content``.
 
         The hash cache answers when it knows this very sidecar. Otherwise,
-        for example after the sidecar was reverted by Git, the sidecar is
-        decrypted and compared; any failure to decrypt counts as a difference.
+        for example after the sidecar was reverted by Git or on a second
+        instance that has the same plaintext but no cache yet, the sidecar is
+        decrypted and its data compared, ignoring formatting; any failure to
+        decrypt counts as a difference. Re-encrypting an unchanged secret
+        would give a new sidecar every time and conflict with other clones.
         """
         known = self._cached_match(plain_relative_path, content, sidecar)
         if known is not None:
@@ -1523,9 +1855,14 @@ class SopsManager:
         if not self._age_key:
             return False
         try:
-            return (
-                await self._decrypt_content(enc_relative_path, plain_relative_path)
-                == content
+            decrypted = await self._decrypt_content(
+                enc_relative_path, plain_relative_path
+            )
+            return await asyncio.to_thread(
+                _same_secret,
+                decrypted,
+                content,
+                self._sops_content_type(plain_relative_path),
             )
         except SopsError as err:
             _LOGGER.debug(
@@ -1561,8 +1898,13 @@ class SopsManager:
                 continue
             if (
                 current is not None
-                and current != content
                 and not self._cached_match(plain_rel, current, sidecar)
+                and not await asyncio.to_thread(
+                    _same_secret,
+                    current,
+                    content,
+                    self._sops_content_type(plain_rel),
+                )
             ):
                 differing.append(plain_rel)
                 differing_digests.append(
@@ -1980,13 +2322,20 @@ class SopsManager:
         return sorted(pairs.items())
 
     async def sync_secrets_to_encrypted(
-        self, plain_paths: Sequence[str] | None = None
+        self,
+        plain_paths: Sequence[str] | None = None,
+        *,
+        skipped: list[SopsError] | None = None,
     ) -> list[str]:
         """Encrypt plain secret files to .enc.yaml/.enc.json.
 
         Args:
             plain_paths: Repository-relative plain secrets to encrypt; None
                 encrypts every configured secret that exists.
+            skipped: If given, a secret that SOPS fails to encrypt is left
+                with its current sidecar and its error is appended here
+                instead of being raised. Conflicts and missing settings or
+                binaries are still raised.
 
         Returns list of encrypted relative filepaths that were processed.
         """
@@ -2006,7 +2355,9 @@ class SopsManager:
             except SopsError as err:
                 _LOGGER.error("Could not encrypt secret file '%s': %s", rel_path, err)
                 err.files = err.files or [rel_path]
-                raise
+                if skipped is None or type(err) is not SopsEncryptionError:
+                    raise
+                skipped.append(err)
         return processed
 
     async def encrypt_secrets(self, files: Sequence[str] | None = None) -> list[str]:

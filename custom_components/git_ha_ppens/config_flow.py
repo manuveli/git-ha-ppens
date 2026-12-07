@@ -16,6 +16,7 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 from homeassistant.core import callback
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     ConversationAgentSelector,
     TextSelector,
@@ -23,6 +24,7 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 from homeassistant.util import dt as dt_util
+from yarl import URL
 
 from .const import (
     AUTH_NONE,
@@ -74,6 +76,7 @@ from .const import (
     RESTORE_HISTORY_LIMIT,
     RESTORE_PREVIEW_COMMIT_LIMIT,
     RESTORE_PREVIEW_FILE_LIMIT,
+    SOPS_DOWNLOAD_VERSION,
     is_local_http_remote_url,
 )
 from .coordinator import GitHaPpensCoordinator
@@ -87,6 +90,11 @@ from .git_manager import (
     RestoreValidationError,
     StaleRestorePreviewError,
 )
+from .sops_download import (
+    SopsChecksumMismatchError,
+    SopsDownloadError,
+    download_sops,
+)
 from .sops_manager import (
     SidecarCheck,
     SopsBinaryNotFoundError,
@@ -96,7 +104,9 @@ from .sops_manager import (
     age_secret_to_recipient,
     find_sops_binary,
     generate_age_keypair,
+    sops_download_asset,
     validate_age_recipient,
+    verified_downloaded_sops,
     validate_age_secret_key,
 )
 from .tracked_secrets import (
@@ -196,6 +206,11 @@ def _age_recipient_of(secret_key: str) -> str | None:
 
 # Confirms that local secret files replace the encrypted copies on enabling
 _SOPS_REPLACE_ENCRYPTED = "sops_replace_encrypted"
+
+# Opens the sops download step instead of saving the SOPS form
+_SOPS_DOWNLOAD = "sops_download"
+# Confirms the download of the pinned sops release
+_SOPS_DOWNLOAD_CONFIRM = "sops_download_confirm"
 
 # What an entry that never stored a SOPS setting uses.
 _SOPS_DEFAULTS: dict[str, Any] = {
@@ -440,6 +455,9 @@ class GitHaPpensOptionsFlow(OptionsFlow):
         # Only a submitted form holds the field.
         if user_input is None or CONF_SOPS_ENABLED not in user_input:
             return self._async_show_sops_form()
+        # Downloading sops saves nothing of this form.
+        if user_input.get(_SOPS_DOWNLOAD, False):
+            return self._async_show_sops_download()
 
         current = self._config_entry.data
         if not user_input[CONF_SOPS_ENABLED]:
@@ -505,6 +523,22 @@ class GitHaPpensOptionsFlow(OptionsFlow):
         sops_manager = await self._async_new_sops_manager(values, secret_key)
         return await sops_manager.check_sidecars()
 
+    async def _async_find_unencryptable_secret(
+        self, values: dict[str, Any]
+    ) -> str | None:
+        """Return why a configured secret cannot be encrypted, or None."""
+        sops_manager = await self._async_new_sops_manager(
+            values, values[CONF_SOPS_AGE_KEY]
+        )
+        try:
+            problem = await sops_manager.find_unencryptable_secret()
+        except SopsError as err:
+            problem = str(err)
+        if problem is None:
+            return None
+        _LOGGER.warning("SOPS cannot encrypt a secret file: %s", problem)
+        return " ".join(problem.split()).replace("`", "'")
+
     async def _async_enable_sops(
         self,
         values: dict[str, Any],
@@ -517,6 +551,15 @@ class GitHaPpensOptionsFlow(OptionsFlow):
         the key they were encrypted for. A secret file that differs from its
         sidecar replaces it on the next commit, so that is confirmed first.
         """
+        # A value SOPS would change keeps its secret out of every later
+        # commit, so it is refused here, where it can be fixed right away.
+        problem = await self._async_find_unencryptable_secret(values)
+        if problem is not None:
+            return self._async_show_sops_form(
+                {"base": "sops_value_would_change"},
+                user_input,
+                {"details": problem},
+            )
         if check is None:
             check = await self._async_check_sidecars(
                 values, values[CONF_SOPS_AGE_KEY]
@@ -637,7 +680,9 @@ class GitHaPpensOptionsFlow(OptionsFlow):
             or binary_path != str(current.get(CONF_SOPS_BINARY_PATH, "")).strip()
         ):
             try:
-                await self.hass.async_add_executor_job(find_sops_binary, binary_path)
+                await self.hass.async_add_executor_job(
+                    find_sops_binary, binary_path, self._sops_storage_dir()
+                )
             except SopsBinaryNotFoundError:
                 if binary_path:
                     errors[CONF_SOPS_BINARY_PATH] = "sops_binary_path_invalid"
@@ -677,6 +722,7 @@ class GitHaPpensOptionsFlow(OptionsFlow):
         self,
         errors: dict[str, str] | None = None,
         user_input: dict[str, Any] | None = None,
+        placeholders: dict[str, str] | None = None,
     ) -> ConfigFlowResult:
         """Show the SOPS settings; the age key field always starts empty."""
         current = self._config_entry.data
@@ -719,9 +765,76 @@ class GitHaPpensOptionsFlow(OptionsFlow):
                             current.get(CONF_SOPS_BINARY_PATH, ""),
                         ),
                     ): str,
+                    vol.Optional(_SOPS_DOWNLOAD, default=False): bool,
                 }
             ),
             errors=errors or {},
+            description_placeholders={"details": "", **(placeholders or {})},
+        )
+
+    def _sops_storage_dir(self) -> Path:
+        """Return the integration's .storage folder, home of a downloaded sops."""
+        return Path(self.hass.config.path(".storage", DOMAIN))
+
+    def _async_show_sops_download(
+        self, errors: dict[str, str] | None = None
+    ) -> ConfigFlowResult:
+        """Ask to download the pinned sops release; downloads nothing."""
+        asset = sops_download_asset()
+        if asset is None:
+            return self.async_abort(reason="sops_download_unsupported")
+        return self.async_show_form(
+            step_id="sops_download",
+            data_schema=vol.Schema(
+                {vol.Required(_SOPS_DOWNLOAD_CONFIRM, default=False): bool}
+            ),
+            description_placeholders={
+                "version": SOPS_DOWNLOAD_VERSION,
+                "host": str(URL(asset.url).host),
+                "url": asset.url,
+                "size": f"{asset.size / 1_000_000:.1f} MB",
+            },
+            errors=errors or {},
+        )
+
+    async def async_step_sops_download(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Download the pinned sops release once the user confirmed it.
+
+        This is the only place that downloads sops. Nothing else is saved; a
+        failed download leaves no file behind.
+        """
+        if user_input is None or _SOPS_DOWNLOAD_CONFIRM not in user_input:
+            return self._async_show_sops_download()
+        if not user_input[_SOPS_DOWNLOAD_CONFIRM]:
+            return self.async_abort(reason="sops_download_not_confirmed")
+        if sops_download_asset() is None:
+            return self.async_abort(reason="sops_download_unsupported")
+        try:
+            path = await download_sops(
+                async_get_clientsession(self.hass), self._sops_storage_dir()
+            )
+        except SopsChecksumMismatchError as err:
+            _LOGGER.error("Downloaded sops was discarded: %s", err)
+            return self._async_show_sops_download({"base": "sops_download_checksum"})
+        except SopsDownloadError as err:
+            _LOGGER.error("Could not download sops: %s", err)
+            return self._async_show_sops_download({"base": "sops_download_failed"})
+        # The lookup logs why it does not use the copy.
+        if (
+            await self.hass.async_add_executor_job(
+                verified_downloaded_sops, self._sops_storage_dir()
+            )
+            is None
+        ):
+            return self._async_show_sops_download({"base": "sops_download_unusable"})
+        return self.async_abort(
+            reason="sops_download_complete",
+            description_placeholders={
+                "version": SOPS_DOWNLOAD_VERSION,
+                "path": str(path),
+            },
         )
 
     def _async_show_sops_key_generated(self) -> ConfigFlowResult:

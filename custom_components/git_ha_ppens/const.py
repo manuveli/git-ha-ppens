@@ -108,6 +108,26 @@ DEFAULT_SOPS_SECRETS_FILES: Final = (
 )
 SOPS_ENC_EXTENSION: Final = ".enc.yaml"
 
+# The sops release the options flow can download, pinned with the SHA-256
+# from the release's sops-v3.13.3.checksums.txt and the asset size in bytes.
+SOPS_DOWNLOAD_VERSION: Final = "v3.13.3"
+SOPS_DOWNLOAD_URL: Final = (
+    "https://github.com/getsops/sops/releases/download/"
+    "{version}/sops-{version}.linux.{arch}"
+)
+SOPS_DOWNLOAD_ASSETS: Final = {
+    "amd64": (
+        "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b",
+        52121762,
+    ),
+    "arm64": (
+        "53b0abacd38ef1b12a66d6c100956691b9cefce018d91f81e73ddf7438b94d77",
+        48300194,
+    ),
+}
+# File name of the downloaded copy in the integration's .storage folder
+SOPS_DOWNLOAD_FILENAME: Final = "sops"
+
 # Persistent runtime storage
 STORAGE_VERSION: Final = 1
 STORAGE_KEY_PREFIX: Final = f"{DOMAIN}.runtime_state"
@@ -139,6 +159,7 @@ REPAIR_PUSH_REJECTED: Final = "push_rejected"
 REPAIR_LARGE_GIT_GARBAGE: Final = "large_git_garbage"
 REPAIR_COMMIT_SIGNING_FAILED: Final = "commit_signing_failed"
 REPAIR_TRACKED_PLAINTEXT_SECRET: Final = "tracked_plaintext_secret"
+REPAIR_SOPS_FAILED: Final = "sops_failed"
 
 # Reasons why a remote rejected a push. Each reason has its own repair
 # translation: f"{REPAIR_PUSH_REJECTED}_{reason}".
@@ -182,6 +203,11 @@ def commit_signing_failed_issue_id(entry_id: str) -> str:
 def tracked_plaintext_secret_issue_id(entry_id: str) -> str:
     """Return the entry-specific issue ID for a tracked plaintext secret."""
     return f"{REPAIR_TRACKED_PLAINTEXT_SECRET}_{entry_id}"
+
+
+def sops_failed_issue_id(entry_id: str) -> str:
+    """Return the entry-specific issue ID for secrets SOPS could not sync."""
+    return f"{REPAIR_SOPS_FAILED}_{entry_id}"
 
 
 def is_local_network_host(host: str) -> bool:

@@ -174,24 +174,33 @@
       },
       "sops": {
         "title": "Cifrado de secretos (SOPS)",
-        "description": "Cifra los archivos de secretos con SOPS y age antes de que se hagan commit. Git guarda entonces solo una copia cifrada junto a cada archivo (por ejemplo `secrets.enc.yaml`), y el archivo en texto plano queda excluido por .gitignore. El cifrado está desactivado por defecto; no cambia nada a menos que lo actives aquí.\n\n- Deja vacía la clave age para conservar la clave guardada. Si aún no hay ninguna guardada, se genera un nuevo par de claves y se muestra una sola vez.\n- Si introduces otra clave, los archivos cifrados se vuelven a cifrar para ella y se hace commit de ellos. Los commits anteriores solo se pueden leer con la clave antigua, así que guárdala mientras necesites ese historial.\n- Desactivar el cifrado conserva la clave y no cambia ningún archivo.\n\nEl programa `sops` debe estar instalado en el host de Home Assistant.",
+        "description": "Cifra los archivos de secretos con SOPS y age antes de que se hagan commit. Git guarda entonces solo una copia cifrada junto a cada archivo (por ejemplo `secrets.enc.yaml`), y el archivo en texto plano queda excluido por .gitignore. El cifrado está desactivado por defecto; no cambia nada a menos que lo actives aquí.\n\n- Deja vacía la clave age para conservar la clave guardada. Si aún no hay ninguna guardada, se genera un nuevo par de claves y se muestra una sola vez.\n- Si introduces otra clave, los archivos cifrados se vuelven a cifrar para ella y se hace commit de ellos. Los commits anteriores solo se pueden leer con la clave antigua, así que guárdala mientras necesites ese historial.\n- Desactivar el cifrado conserva la clave y no cambia ningún archivo.\n\nEl programa `sops` debe estar instalado en el host de Home Assistant o descargarse con la opción al final de este formulario.",
         "data": {
           "sops_enabled": "Cifrar secretos con SOPS",
           "sops_age_key": "Clave secreta age",
           "sops_age_recipient": "Destinatario age (clave pública)",
           "sops_secrets_files": "Archivos de secretos",
-          "sops_binary_path": "Ruta del programa sops"
+          "sops_binary_path": "Ruta del programa sops",
+          "sops_download": "Descargar sops en lugar de guardar"
         },
         "data_description": {
           "sops_age_key": "Empieza por AGE-SECRET-KEY-1. La clave guardada nunca se muestra aquí; deja el campo vacío para conservarla.",
           "sops_age_recipient": "Empieza por age1. Déjalo sin cambios para derivarlo de la clave.",
           "sops_secrets_files": "Una ruta o patrón glob relativo al repositorio por línea, por ejemplo `secrets.yaml` o `esphome/secrets.yaml`. Déjalo vacío para usar los valores predeterminados.",
-          "sops_binary_path": "Ruta absoluta al ejecutable sops. Déjala vacía para usar sops del PATH."
+          "sops_binary_path": "Ruta absoluta al ejecutable sops. Déjala vacía para usar sops del PATH. Si no está allí, se usa un sops descargado desde aquí.",
+          "sops_download": "Solo es necesario si sops no está instalado. Abre una confirmación aparte que indica la versión, el origen y el tamaño antes de descargar nada. No se guarda nada más de este formulario."
         }
       },
       "sops_key_generated": {
         "title": "Guarda una copia de tu nueva clave age",
         "description": "Se ha generado un nuevo par de claves age. **Esta es la única vez que se muestra la clave secreta.** Guárdala en un gestor de contraseñas u otro lugar seguro antes de continuar. Sin ella, los secretos cifrados de tu repositorio no se pueden descifrar, por ejemplo después de volver a instalar Home Assistant.\n\nClave secreta:\n\n`{secret_key}`\n\nDestinatario (clave pública):\n\n`{recipient}`\n\nEnvía el formulario para activar el cifrado con esta clave."
+      },
+      "sops_download": {
+        "title": "Descargar sops",
+        "description": "Descarga la versión oficial {version} de sops para este sistema desde {host}:\n\n`{url}`\n\nTamaño: {size}. El archivo se comprueba con la suma SHA-256 incluida en esta integración antes de hacerlo ejecutable y se guarda como `.storage/git_ha_ppens/sops`. Solo se usa si no hay una ruta a sops configurada y sops no está en el PATH. No se cambia ningún otro ajuste.",
+        "data": {
+          "sops_download_confirm": "Descargar esta versión de sops"
+        }
       },
       "sops_replace_secrets": {
         "title": "¿Reemplazar los secretos cifrados?",
@@ -231,16 +240,23 @@
       "sops_rotation_failed": "No se pudo cambiar la clave age; se sigue usando la clave guardada. Revisa los registros.",
       "sops_key_already_stored": "Mientras tanto se guardó una clave age, así que la clave generada se descartó y no se cambió nada. Revisa la configuración y vuelve a guardar.",
       "sops_rotation_with_other_changes": "Cambia la clave age por separado. Guarda los cambios en los archivos de secretos o en la ruta de sops antes o después de cambiar la clave.",
-      "sops_binary_not_found": "No se encontró el programa sops en el PATH. Instala sops en el host de Home Assistant o introduce la ruta al programa sops.",
+      "sops_binary_not_found": "No se encontró el programa sops. Instala sops en el host de Home Assistant, introduce la ruta al programa sops o descárgalo con la opción al final de este formulario.",
+      "sops_download_failed": "No se pudo descargar sops y no se instaló nada. El registro contiene los detalles.",
+      "sops_download_checksum": "El archivo descargado no coincidía con la suma SHA-256 esperada y se eliminó. No se instaló nada.",
+      "sops_download_unusable": "sops se descargó, pero no se puede usar aquí, así que el cifrado no lo encontraría. El registro indica el motivo, por ejemplo una carpeta `.storage` montada con noexec.",
       "sops_existing_sidecars_need_key": "El repositorio ya contiene archivos de secretos cifrados. Introduce la clave secreta age para la que se cifraron; una clave nueva no puede descifrarlos.",
       "sops_key_cannot_decrypt": "Esta clave age no puede descifrar los archivos de secretos cifrados del repositorio. Introduce la clave para la que se cifraron.",
-      "sops_settings_changed": "La configuración de SOPS se cambió mientras tanto, así que no se guardó nada. Revisa la configuración y guarda de nuevo."
+      "sops_settings_changed": "La configuración de SOPS se cambió mientras tanto, así que no se guardó nada. Revisa la configuración y guarda de nuevo.",
+      "sops_value_would_change": "SOPS no puede cifrar todos los secretos: {details}. Corrige el valor en el archivo y guarda de nuevo; no se ha cambiado nada."
     },
     "abort": {
       "restore_preview_missing": "La vista previa caducó. Inicia de nuevo el proceso.",
       "restore_success": "Configuración restaurada desde `{target_hash}` en el nuevo commit `{restore_hash}`.",
       "restore_success_push_failed": "Configuración restaurada desde `{target_hash}` en el commit local `{restore_hash}`, pero el push falló. Usa el botón Push para reintentarlo.",
-      "sops_replace_not_confirmed": "El cifrado sigue desactivado y no se cambió nada. Para restaurar `{files}` desde el repositorio, mueve estos archivos fuera del repositorio, activa de nuevo el cifrado y llama a `git_ha_ppens.decrypt_secrets`."
+      "sops_replace_not_confirmed": "El cifrado sigue desactivado y no se cambió nada. Para restaurar `{files}` desde el repositorio, mueve estos archivos fuera del repositorio, activa de nuevo el cifrado y llama a `git_ha_ppens.decrypt_secrets`.",
+      "sops_download_not_confirmed": "No se descargó nada ni se cambió ningún ajuste.",
+      "sops_download_unsupported": "No hay una descarga oficial de sops para este sistema. Solo se admite Linux en amd64 (x86-64) y arm64 (aarch64). Instala sops en el host e introduce su ruta.",
+      "sops_download_complete": "sops {version} se descargó, se verificó y se guardó en `{path}`. No se cambió ningún ajuste. Abre de nuevo Cifrado de secretos (SOPS) para activar el cifrado."
     }
   },
   "entity": {
@@ -446,6 +462,10 @@
           "no_tracked_secrets": "Ya no se sigue ningún archivo de secretos en texto plano."
         }
       }
+    },
+    "sops_failed": {
+      "title": "No se pudieron cifrar o descifrar los secretos",
+      "description": "El cifrado SOPS está activado, pero ha fallado para algunos archivos de secretos.\n\nError: `{error}`\n\n- Si un secreto no se pudo **cifrar**, los demás cambios de configuración se confirman igualmente. El archivo de secretos conserva su última versión cifrada hasta que se solucione el problema, por lo que sus cambios aún no tienen copia de seguridad. Pon entre comillas los valores que cambiarían (fechas, horas, `yes`/`off`, `400.0`) o elimina etiquetas no compatibles como `!include`.\n- Si los secretos obtenidos del remoto no se pudieron **descifrar**, el pull se revirtió y los pulls automáticos esperan hasta que cambie el remoto. Normalmente la clave age se cambió en otra instancia: introduce la nueva clave en **Ajustes → Dispositivos y servicios → git-ha-ppens → Configurar → Cifrado de secretos (SOPS)**.\n\nEsta reparación desaparece en cuanto el cifrado y el descifrado vuelven a funcionar."
     }
   },
   "services": {

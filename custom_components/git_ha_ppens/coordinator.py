@@ -48,11 +48,13 @@ from .git_manager import (
     GitError,
     GitManager,
     GitStatus,
+    IncomingSecretsError,
     IndexLockError,
     PreDeployCheckError,
     RepositoryMetrics,
     RestoreResult,
     RestoreValidationError,
+    SecretsError,
 )
 from .index_lock import (
     create_stale_index_lock_issue,
@@ -151,6 +153,9 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
         # Remote SHA whose merge was blocked by a failed pre-deploy check; skip
         # re-attempting (and re-running the heavy check) until it changes.
         self._blocked_remote_sha: str | None = None
+        # After a SOPS failure before merging (only with SOPS enabled),
+        # auto-pull waits one fetch interval instead of retrying every poll.
+        self._last_auto_pull_secrets_failure: datetime | None = None
 
     @property
     def last_fetch_time(self) -> datetime | None:
@@ -441,6 +446,19 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
             )
 
         return _validate
+
+    async def async_adopt_encrypted_secrets(self) -> None:
+        """Bring back plaintext secrets from their sidecars after setup.
+
+        Only registered with SOPS enabled. Failures are logged and shown by
+        the SOPS repair; they never fail the setup.
+        """
+        async with self.git_lock:
+            try:
+                await self.git_manager.adopt_encrypted_secrets()
+            except GitError as err:
+                _LOGGER.warning("Could not decrypt secrets after setup: %s", err)
+        await self.async_request_refresh()
 
     async def async_handle_pre_deploy_failure(
         self,
@@ -891,6 +909,12 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
                 _LOGGER.debug("Skipping auto-pull: another git operation in progress")
                 return status
 
+            if self._last_auto_pull_secrets_failure is not None and (
+                datetime.now(tz=timezone.utc) - self._last_auto_pull_secrets_failure
+            ).total_seconds() < self._fetch_interval:
+                _LOGGER.debug("Skipping auto-pull during SOPS failure backoff")
+                return status
+
             # Skip remote commits already blocked by a failed pre-deploy check
             # until the remote advances, to avoid re-running the heavy check
             # (and re-notifying) on every poll.
@@ -917,6 +941,7 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
                     )
                     await self.async_record_pull_time()
                     self._blocked_remote_sha = None
+                    self._last_auto_pull_secrets_failure = None
                     self.hass.bus.async_fire(
                         EVENT_PULL,
                         {
@@ -1011,6 +1036,18 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
                         pass
 
                 except GitError as err:
+                    if isinstance(err, IncomingSecretsError):
+                        # The merge was rolled back. The same remote state
+                        # would fail again, e.g. while the configured key
+                        # cannot decrypt sidecars rotated elsewhere: wait for
+                        # a new remote commit or a reload with a new key,
+                        # instead of merging and resetting the live config on
+                        # every poll. The SOPS repair explains why.
+                        self._blocked_remote_sha = upstream_sha or None
+                    elif isinstance(err, SecretsError):
+                        self._last_auto_pull_secrets_failure = datetime.now(
+                            tz=timezone.utc
+                        )
                     create_repository_layout_issue_from_error(
                         self.hass, self._entry_id, err
                     )
