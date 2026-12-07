@@ -440,6 +440,10 @@
       "title": "Les commits ne peuvent pas être signés",
       "description": "La signature des commits est activée, mais un commit n’a pas pu être signé. Lorsque la signature est active, git-ha-ppens ne crée jamais de commits non signés ; les modifications de configuration restent donc non commitées dans le répertoire de travail jusqu’à la correction du problème.\n\nErreur : `{error}`\n\n1. Vérifiez que la clé de signature existe au chemin configuré, qu’elle est lisible par Home Assistant et qu’elle n’a pas de phrase secrète.\n2. Corrigez la clé sous **Paramètres → Appareils et services → git-ha-ppens → Configurer → Signature des commits**, ou désactivez-y la signature.\n3. Cette réparation disparaîtra après le prochain commit signé avec succès."
     },
+    "commit_hook_failed": {
+      "title": "Un hook Git a refusé un commit",
+      "description": "Le hook Git `{hook}` de ce dépôt a refusé un commit ; les modifications de configuration restent donc non commitées dans le répertoire de travail et ne sont pas sauvegardées tant que le hook ne les accepte pas.\n\nSortie du hook : `{error}`\n\n1. Si le hook signale un problème dans votre configuration, par exemple un secret trouvé par un scanner comme detect-secrets, corrigez-le : déplacez la valeur dans `secrets.yaml`, ajoutez le fichier à `.gitignore` ou autorisez la détection dans la baseline du scanner.\n2. Si le hook ne peut pas s’exécuter du tout (par exemple « pre-commit not found »), il a été installé pour un autre environnement, comme un module complémentaire d’éditeur ou de terminal. Les hooks s’exécutent dans Home Assistant : l’outil doit donc y être disponible ; sinon, supprimez le hook de `.git/hooks`.\n3. Cette réparation disparaîtra après le prochain commit réussi."
+    },
     "tracked_plaintext_secret": {
       "title": "Des secrets en clair sont suivis par Git",
       "fix_flow": {

@@ -449,6 +449,10 @@
       "title": "Commits cannot be signed",
       "description": "Commit signing is enabled, but a commit could not be signed. git-ha-ppens never creates unsigned commits while signing is on, so configuration changes stay uncommitted in the working tree until this is fixed.\n\nError: `{error}`\n\n1. Check that the signing key exists at the configured path, is readable by Home Assistant and has no passphrase.\n2. Correct the key under **Settings → Devices & services → git-ha-ppens → Configure → Commit signing**, or turn commit signing off there.\n3. This repair disappears after the next successfully signed commit."
     },
+    "commit_hook_failed": {
+      "title": "A Git hook rejected a commit",
+      "description": "The Git hook `{hook}` in this repository rejected a commit, so configuration changes stay uncommitted in the working tree and are not backed up until the hook accepts them.\n\nHook output: `{error}`\n\n1. If the hook reports a problem in your configuration, for example a secret found by a scanner such as detect-secrets, fix it: move the value to `secrets.yaml`, add the file to `.gitignore`, or allow the finding in the scanner's baseline.\n2. If the hook cannot run at all (for example \"pre-commit not found\"), it was installed for another environment, such as an editor or terminal add-on. Hooks run inside Home Assistant, so the tool must be available there; otherwise remove the hook from `.git/hooks`.\n3. This repair disappears after the next successful commit."
+    },
     "tracked_plaintext_secret": {
       "title": "Plaintext secrets are tracked by Git",
       "fix_flow": {

@@ -158,6 +158,7 @@ REPAIR_REMOTE_AUTHENTICATION_TOKEN: Final = "remote_authentication_failed_token"
 REPAIR_PUSH_REJECTED: Final = "push_rejected"
 REPAIR_LARGE_GIT_GARBAGE: Final = "large_git_garbage"
 REPAIR_COMMIT_SIGNING_FAILED: Final = "commit_signing_failed"
+REPAIR_COMMIT_HOOK_FAILED: Final = "commit_hook_failed"
 REPAIR_TRACKED_PLAINTEXT_SECRET: Final = "tracked_plaintext_secret"
 REPAIR_SOPS_FAILED: Final = "sops_failed"
 
@@ -198,6 +199,11 @@ def large_git_garbage_issue_id(entry_id: str) -> str:
 def commit_signing_failed_issue_id(entry_id: str) -> str:
     """Return the entry-specific issue ID for a failed commit signature."""
     return f"{REPAIR_COMMIT_SIGNING_FAILED}_{entry_id}"
+
+
+def commit_hook_failed_issue_id(entry_id: str) -> str:
+    """Return the entry-specific issue ID for a commit rejected by a Git hook."""
+    return f"{REPAIR_COMMIT_HOOK_FAILED}_{entry_id}"
 
 
 def tracked_plaintext_secret_issue_id(entry_id: str) -> str:

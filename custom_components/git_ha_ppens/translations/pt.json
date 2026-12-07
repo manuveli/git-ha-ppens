@@ -437,6 +437,10 @@
       "title": "Não é possível assinar commits",
       "description": "A assinatura de commits está ativa, mas não foi possível assinar um commit. Com a assinatura ativa, o git-ha-ppens nunca cria commits não assinados, pelo que as alterações de configuração permanecem por confirmar no diretório de trabalho até o problema ser resolvido.\n\nErro: `{error}`\n\n1. Verifica se a chave de assinatura existe no caminho configurado, se pode ser lida pelo Home Assistant e se não tem frase-passe.\n2. Corrige a chave em **Definições → Dispositivos e serviços → git-ha-ppens → Configurar → Assinatura de commits** ou desativa aí a assinatura.\n3. Esta reparação desaparece após o próximo commit assinado com sucesso."
     },
+    "commit_hook_failed": {
+      "title": "Um hook do Git rejeitou um commit",
+      "description": "O hook do Git `{hook}` deste repositório rejeitou um commit, pelo que as alterações de configuração permanecem por confirmar no diretório de trabalho e não têm cópia de segurança até o hook as aceitar.\n\nSaída do hook: `{error}`\n\n1. Se o hook indicar um problema na tua configuração, por exemplo um segredo encontrado por um scanner como o detect-secrets, corrige-o: move o valor para `secrets.yaml`, adiciona o ficheiro ao `.gitignore` ou permite a deteção na baseline do scanner.\n2. Se o hook não conseguir sequer ser executado (por exemplo \"pre-commit not found\"), foi instalado para outro ambiente, como um add-on de editor ou de terminal. Os hooks são executados dentro do Home Assistant, por isso a ferramenta tem de estar disponível aí; caso contrário, remove o hook de `.git/hooks`.\n3. Esta reparação desaparece após o próximo commit bem-sucedido."
+    },
     "tracked_plaintext_secret": {
       "title": "O Git está a seguir segredos em texto simples",
       "fix_flow": {

@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 import logging
 import os
 import re
 import shutil
 import stat
+import tempfile
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -297,6 +300,100 @@ class CommitSigningError(GitError):
     """Raised when commit signing is enabled but a commit cannot be signed."""
 
 
+class CommitHookError(GitError):
+    """Raised when one of the repository's own Git hooks rejects a commit (#88).
+
+    Hooks are the user's: git-ha-ppens neither installs nor skips them. The
+    commit is not created and the changes stay in the working tree.
+    """
+
+    def __init__(self, hook: str, output: str) -> None:
+        """Initialize with the hook's name and its (redacted) output."""
+        super().__init__(f"Git hook '{hook}' rejected the commit: {output}")
+        self.hook = hook
+        self.output = output
+
+
+@dataclass(frozen=True)
+class CommitHookFailure:
+    """The last commit a Git hook rejected, kept until a commit succeeds."""
+
+    hook: str
+    output: str
+
+
+_TRACE_FILE_PREFIX = "git-ha-ppens-trace-"
+
+
+def failed_hook_from_trace(lines: Iterable[str]) -> str | None:
+    """Return the first hook that exited non-zero in a Git trace2 event log.
+
+    Git does not mark a failed commit as caused by a hook: the error output is
+    whatever the hook printed. Git's trace2 event log records every hook it
+    starts together with its exit code, which identifies the hook reliably.
+    Only events of the traced Git process count. Git commands run by a hook
+    write to the same log under a nested session ID and are skipped.
+    """
+    session: object = None
+    hooks: dict[int, str] = {}
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if session is None:
+            # The traced process writes its first event before it starts any
+            # child, so the first line always belongs to it.
+            session = event.get("sid")
+        if event.get("sid") != session:
+            continue
+        child_id = event.get("child_id")
+        if not isinstance(child_id, int):
+            continue
+        kind = event.get("event")
+        if kind == "child_start" and event.get("child_class") == "hook":
+            name = event.get("hook_name")
+            if not isinstance(name, str) or not name:
+                # Git before 2.36 only records the hook's path.
+                argv = event.get("argv")
+                name = (
+                    os.path.basename(str(argv[0]))
+                    if isinstance(argv, list) and argv
+                    else "unknown"
+                )
+            hooks[child_id] = name
+        elif kind == "child_exit" and child_id in hooks and event.get("code") != 0:
+            return hooks[child_id]
+    return None
+
+
+def _create_trace_file() -> str | None:
+    """Create an empty private file for a trace2 event log, or return None."""
+    try:
+        handle, path = tempfile.mkstemp(prefix=_TRACE_FILE_PREFIX, suffix=".json")
+    except OSError:
+        return None
+    os.close(handle)
+    return path
+
+
+def _consume_trace_file(path: str, *, read: bool) -> str | None:
+    """Delete a trace2 event log; if ``read``, return the hook that failed."""
+    try:
+        if not read:
+            return None
+        try:
+            with open(path, encoding="utf-8", errors="replace") as trace:
+                return failed_hook_from_trace(trace)
+        except OSError:
+            return None
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(path)
+
+
 def is_commit_signing_failure_message(message: str) -> bool:
     """Return whether a failed "git commit" was caused by its signature."""
     lowered = message.lower()
@@ -482,6 +579,7 @@ class GitManager:
         self._git_email = git_email
         self._signing_key_path = signing_key_path or None
         self._signing_failure: str | None = None
+        self._hook_failure: CommitHookFailure | None = None
         self._sops_manager = sops_manager
         # Hash algorithm of the repository's objects, read once when needed
         self._object_format: str | None = None
@@ -522,6 +620,11 @@ class GitManager:
     def signing_failure(self) -> str | None:
         """Return the last commit signing error until a commit succeeds."""
         return self._signing_failure
+
+    @property
+    def hook_failure(self) -> CommitHookFailure | None:
+        """Return the last commit a Git hook rejected until a commit succeeds."""
+        return self._hook_failure
 
     @property
     def secrets_failure(self) -> str | None:
@@ -652,35 +755,61 @@ class GitManager:
         safe_cmd = " ".join(self._redact_text(part) for part in cmd)
         _LOGGER.debug("Running git command: %s", safe_cmd)
 
+        is_commit = bool(args) and args[0] == "commit"
+        # The repository's own hooks (pre-commit, commit-msg, ...) run for
+        # every commit, as they always have. Git's trace2 log tells whether
+        # one of them rejected it (#88); it only observes, nothing changes.
+        trace_path = await asyncio.to_thread(_create_trace_file) if is_commit else None
+        trace_env = {"GIT_TRACE2_EVENT": trace_path} if trace_path else {}
+        failed_hook: str | None = None
         try:
-            process = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE if capture_stderr else None,
-                env={
-                    **os.environ,
-                    "GIT_TERMINAL_PROMPT": "0",
-                    "LC_ALL": "C",
-                    **self._git_config_env(),
-                    **(extra_env or {}),
-                },
-            )
-            stdout_bytes, stderr_bytes = await process.communicate()
-            stdout = stdout_bytes.decode("utf-8", errors="replace").rstrip()
-            stderr = (
-                stderr_bytes.decode("utf-8", errors="replace").strip()
-                if stderr_bytes
-                else ""
-            )
-        except FileNotFoundError as err:
-            raise GitError("Git is not installed or not found in PATH") from err
-        except OSError as err:
-            raise GitError(f"Failed to run git: {err}") from err
+            try:
+                process = await asyncio.create_subprocess_exec(
+                    *cmd,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE if capture_stderr else None,
+                    env={
+                        **os.environ,
+                        "GIT_TERMINAL_PROMPT": "0",
+                        "LC_ALL": "C",
+                        **self._git_config_env(),
+                        **trace_env,
+                        **(extra_env or {}),
+                    },
+                )
+                stdout_bytes, stderr_bytes = await process.communicate()
+                stdout = stdout_bytes.decode("utf-8", errors="replace").rstrip()
+                stderr = (
+                    stderr_bytes.decode("utf-8", errors="replace").strip()
+                    if stderr_bytes
+                    else ""
+                )
+            except FileNotFoundError as err:
+                raise GitError("Git is not installed or not found in PATH") from err
+            except OSError as err:
+                raise GitError(f"Failed to run git: {err}") from err
+            if trace_path is not None:
+                pending_trace, trace_path = trace_path, None
+                failed_hook = await asyncio.to_thread(
+                    _consume_trace_file,
+                    pending_trace,
+                    read=process.returncode != 0,
+                )
+        finally:
+            if trace_path is not None:
+                # Only reached when running Git failed or was cancelled.
+                with contextlib.suppress(OSError):
+                    os.unlink(trace_path)
 
         if check and process.returncode != 0:
             error_msg = stderr or stdout or f"Git command failed with code {process.returncode}"
             safe_error = self._redact_text(error_msg)
             _LOGGER.error("Git command failed: %s -> %s", safe_cmd, safe_error)
+            # Checked first: the error text is whatever the hook printed, which
+            # may look like a signing or authentication problem.
+            if is_commit and failed_hook is not None:
+                self._hook_failure = CommitHookFailure(failed_hook, safe_error)
+                raise CommitHookError(failed_hook, safe_error)
             # Checked before authentication: an unreadable signing key reports
             # "Permission denied", which is not a remote credential problem.
             if (
@@ -709,6 +838,8 @@ class GitManager:
             and process.returncode == 0
         ):
             self._signing_failure = None
+        if is_commit and process.returncode == 0:
+            self._hook_failure = None
         return stdout
 
     async def is_git_installed(self) -> bool:
@@ -2210,6 +2341,8 @@ class GitManager:
             CommitSigningError: If the merge commit cannot be signed. The
                 merge is aborted first, so no unsigned or half-merged state
                 remains in the working tree.
+            CommitHookError: If a Git hook rejects the merge commit. The
+                merge is aborted the same way.
         """
         if not self.signing_enabled:
             return
@@ -2220,7 +2353,7 @@ class GitManager:
             return
         try:
             await self._run_git("commit", "--no-edit")
-        except CommitSigningError:
+        except (CommitSigningError, CommitHookError):
             await self._run_git("merge", "--abort", check=False)
             raise
 
@@ -2409,10 +2542,12 @@ class GitManager:
                                     pre_merge_head
                                 )
                             )
-                        # A signing failure is not a rejection: the merge
-                        # itself could not be signed.
+                        # A signing or hook failure is not a rejection: the
+                        # merge commit itself could not be created.
                         if (
-                            isinstance(conflict_err, CommitSigningError)
+                            isinstance(
+                                conflict_err, (CommitSigningError, CommitHookError)
+                            )
                             or rejection is None
                         ):
                             raise

@@ -21,6 +21,7 @@ from .backup_gitignore import (
     async_migrate_backup_gitignore,
     is_core_config_repository,
 )
+from .commit_hook import delete_commit_hook_issue, sync_commit_hook_issue
 from .commit_signing import (
     delete_commit_signing_issue,
     sync_commit_signing_issue,
@@ -613,6 +614,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
         )
 
+    # The repository's own Git hooks run for every commit and may reject it
+    # (#88). Registered for every entry: hooks are not an option.
+    entry.async_on_unload(
+        coordinator.async_add_listener(
+            lambda: sync_commit_hook_issue(hass, entry.entry_id, git_manager)
+        )
+    )
+
     if git_manager.sops_enabled:
         # Same as for signing: one place covers every path that encrypts or
         # decrypts. Entries without SOPS never register this listener.
@@ -809,6 +818,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     delete_push_rejected_issue(hass, entry.entry_id)
     delete_large_git_garbage_issue(hass, entry.entry_id)
     delete_commit_signing_issue(hass, entry.entry_id)
+    delete_commit_hook_issue(hass, entry.entry_id)
     delete_tracked_secrets_issue(hass, entry.entry_id)
     delete_sops_failed_issue(hass, entry.entry_id)
 

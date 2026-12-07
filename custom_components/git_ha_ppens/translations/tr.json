@@ -437,6 +437,10 @@
       "title": "Commit'ler imzalanamıyor",
       "description": "Commit imzalama açık, ancak bir commit imzalanamadı. İmzalama açıkken git-ha-ppens asla imzasız commit oluşturmaz; bu nedenle yapılandırma değişiklikleri sorun giderilene kadar commit'lenmeden çalışma dizininde kalır.\n\nHata: `{error}`\n\n1. İmzalama anahtarının yapılandırılan yolda bulunduğunu, Home Assistant tarafından okunabildiğini ve parolası olmadığını kontrol edin.\n2. Anahtarı **Ayarlar → Cihazlar ve hizmetler → git-ha-ppens → Yapılandır → Commit imzalama** altında düzeltin veya imzalamayı orada kapatın.\n3. Bu onarım, bir sonraki başarıyla imzalanmış commit'ten sonra kaybolacaktır."
     },
+    "commit_hook_failed": {
+      "title": "Bir Git hook'u bir commit'i reddetti",
+      "description": "Bu deponun `{hook}` Git hook'u bir commit'i reddetti; bu nedenle yapılandırma değişiklikleri hook onları kabul edene kadar commit'lenmeden çalışma dizininde kalır ve yedeklenmez.\n\nHook çıktısı: `{error}`\n\n1. Hook yapılandırmanızda bir sorun bildiriyorsa, örneğin detect-secrets gibi bir tarayıcının bulduğu bir gizli bilgi, bunu düzeltin: değeri `secrets.yaml` dosyasına taşıyın, dosyayı `.gitignore` dosyasına ekleyin veya bulguya tarayıcının baseline dosyasında izin verin.\n2. Hook hiç çalışamıyorsa (örneğin \"pre-commit not found\"), başka bir ortam için, örneğin bir editör veya terminal eklentisi için kurulmuştur. Hook'lar Home Assistant içinde çalışır; bu nedenle aracın orada bulunması gerekir, aksi halde hook'u `.git/hooks` içinden kaldırın.\n3. Bu onarım, bir sonraki başarılı commit'ten sonra kaybolacaktır."
+    },
     "tracked_plaintext_secret": {
       "title": "Düz metin gizli bilgiler Git tarafından izleniyor",
       "fix_flow": {

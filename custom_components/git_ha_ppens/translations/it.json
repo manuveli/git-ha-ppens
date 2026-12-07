@@ -437,6 +437,10 @@
       "title": "Impossibile firmare i commit",
       "description": "La firma dei commit è attiva, ma non è stato possibile firmare un commit. Con la firma attiva git-ha-ppens non crea mai commit non firmati, quindi le modifiche alla configurazione restano non committate nella directory di lavoro finché il problema non viene risolto.\n\nErrore: `{error}`\n\n1. Verifica che la chiave di firma esista nel percorso configurato, sia leggibile da Home Assistant e non abbia una passphrase.\n2. Correggi la chiave in **Impostazioni → Dispositivi e servizi → git-ha-ppens → Configura → Firma dei commit** oppure disattiva lì la firma.\n3. Questa riparazione scomparirà dopo il prossimo commit firmato correttamente."
     },
+    "commit_hook_failed": {
+      "title": "Un hook Git ha rifiutato un commit",
+      "description": "L'hook Git `{hook}` di questo repository ha rifiutato un commit, quindi le modifiche alla configurazione restano non committate nella directory di lavoro e non vengono salvate finché l'hook non le accetta.\n\nOutput dell'hook: `{error}`\n\n1. Se l'hook segnala un problema nella tua configurazione, ad esempio un segreto trovato da uno scanner come detect-secrets, correggilo: sposta il valore in `secrets.yaml`, aggiungi il file a `.gitignore` oppure consenti il rilevamento nella baseline dello scanner.\n2. Se l'hook non riesce proprio a essere eseguito (ad esempio \"pre-commit not found\"), è stato installato per un altro ambiente, come un add-on di editor o terminale. Gli hook vengono eseguiti all'interno di Home Assistant, quindi lo strumento deve essere disponibile lì; altrimenti rimuovi l'hook da `.git/hooks`.\n3. Questa riparazione scomparirà dopo il prossimo commit riuscito."
+    },
     "tracked_plaintext_secret": {
       "title": "Git traccia segreti in chiaro",
       "fix_flow": {

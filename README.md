@@ -115,6 +115,7 @@
 - 🔍 **Best-effort secret warning** checks staged or modified configuration files when the integration loads
 - 🔔 Fires a `git_ha_ppens_secret_detected` event when potential secrets are found
 - ⚠️ Secret warnings do not block commits or pushes and are not a substitute for a carefully maintained `.gitignore`
+- 🪝 **Your own [Git hooks](#-git-hooks) run for every commit**, for example a `pre-commit` secret scanner; a rejected commit raises a repair
 - ✍️ **Optional SSH commit signing** so GitHub or GitLab show commits as verified (off by default)
 - 🔐 **Optional SOPS/age encryption** of secret files, so only encrypted copies are committed (off by default)
 
@@ -517,6 +518,60 @@ git-ha-ppens with SOPS enabled, so back them up there first.
 - Decrypting writes the file the way `sops` formats it, so blank lines and
   quoting can change. An existing file keeps its permissions; a new one is
   readable by the Home Assistant user only.
+
+### 🪝 Git hooks
+
+git-ha-ppens commits with the regular `git` command and never skips hooks, so
+the hooks of your repository (in `.git/hooks/` or the directory set in
+`core.hooksPath`) run for every commit it creates: automatic and manual
+commits, backup commits before a pull and restore commits. Merges during a pull
+or push run `pre-merge-commit`, and pushes run `pre-push`. git-ha-ppens installs
+no hooks itself, and repositories without hooks are not affected.
+
+A hook can therefore keep things out of your repository, for example
+[detect-secrets](https://github.com/Yelp/detect-secrets) run by the
+[pre-commit](https://pre-commit.com) framework:
+
+```yaml
+# .pre-commit-config.yaml
+repos:
+  - repo: https://github.com/Yelp/detect-secrets
+    rev: v1.5.0
+    hooks:
+      - id: detect-secrets
+        args: ["--baseline", ".secrets.baseline"]
+        # Encrypted SOPS copies are ciphertext, not leaked secrets
+        exclude: '\.enc\.(yaml|yml|json)$'
+```
+
+If a hook rejects a commit, nothing is committed: the changes stay in the
+working tree, the `git_ha_ppens_error` event fires as usual and the repair
+**A Git hook rejected a commit** shows the hook and its output. It disappears
+after the next successful commit. A hook that rejects a pull merge or a push
+makes that pull or push fail with the hook's output.
+
+Hooks run **inside Home Assistant**, not where you installed them:
+
+- Every tool a hook calls must be available to Home Assistant itself. A hook
+  installed with `pre-commit install` in the Studio Code Server or
+  Terminal & SSH add-on points to that add-on's Python, so in Home Assistant
+  every commit fails with "`pre-commit` not found" until you remove the hook
+  from `.git/hooks/` or make the tool available.
+- On Home Assistant OS, nothing can be installed permanently next to Home
+  Assistant: the container is replaced with every update. A self-contained
+  shell script works there; tools such as `pre-commit` are realistic with Home
+  Assistant Container or Core, where you control the image or the Python
+  environment.
+- `pre-commit` downloads its hook environments to `~/.cache/pre-commit` on the
+  first run, which needs internet access and takes a while. Point
+  `PRE_COMMIT_HOME` of the Home Assistant process to a persistent directory
+  such as `/config/.cache/pre-commit`; `.cache/` is excluded by the default
+  `.gitignore`.
+- Hooks must be quick and must not ask for input: git-ha-ppens waits for them,
+  and its other Git operations wait as well.
+- The hook's output appears in the repair, the error event and the log, so a
+  hook should never print secret values. detect-secrets only prints the file,
+  line and type of a finding.
 
 > 💡 **Tip:** All settings can be changed later via **Settings → Devices & Services → git-ha-ppens → Configure**. The options menu provides **General Settings**, **Edit .gitignore**, **Restore configuration**, **Commit signing**, and **Secrets encryption (SOPS)**.
 
@@ -1097,6 +1152,15 @@ Ignored files are not part of the restore and remain untouched.
 - Ensure `secrets.yaml` is listed in `.gitignore` (it is by default)
 - The warning is best-effort, runs when the integration loads, and does not block commits or pushes
 - If a credential has already been pushed, revoke or rotate it immediately. Adding the file to `.gitignore` does not remove the credential from existing Git history
+- To block commits that contain secrets, use a secret scanner as a [Git hook](#-git-hooks)
+</details>
+
+<details>
+<summary><strong>❌ "A Git hook rejected a commit"</strong></summary>
+
+- The repair names the hook and shows its output. Changes stay uncommitted until the hook accepts them
+- If the hook found a problem, for example a secret, fix it. The next automatic or manual commit picks up the changes
+- "`pre-commit` not found" or "No such file or directory" means the hook was installed for another environment, see [Git hooks](#-git-hooks). Remove the hook from `.git/hooks/` if Home Assistant cannot run it
 </details>
 
 <details>

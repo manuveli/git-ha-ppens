@@ -457,6 +457,10 @@
       "title": "Commits können nicht signiert werden",
       "description": "Die Commit-Signierung ist aktiv, aber ein Commit konnte nicht signiert werden. Bei aktiver Signierung erstellt git-ha-ppens nie unsignierte Commits; Konfigurationsänderungen bleiben daher uncommittet im Arbeitsverzeichnis, bis das Problem behoben ist.\n\nFehler: `{error}`\n\n1. Prüfe, ob der Signierschlüssel unter dem konfigurierten Pfad existiert, für Home Assistant lesbar ist und keine Passphrase hat.\n2. Korrigiere den Schlüssel unter **Einstellungen → Geräte & Dienste → git-ha-ppens → Konfigurieren → Commit-Signierung** oder schalte die Signierung dort aus.\n3. Dieser Hinweis verschwindet nach dem nächsten erfolgreich signierten Commit."
     },
+    "commit_hook_failed": {
+      "title": "Ein Git-Hook hat einen Commit abgelehnt",
+      "description": "Der Git-Hook `{hook}` dieses Repositorys hat einen Commit abgelehnt. Konfigurationsänderungen bleiben daher uncommittet im Arbeitsverzeichnis und werden nicht gesichert, bis der Hook sie akzeptiert.\n\nAusgabe des Hooks: `{error}`\n\n1. Meldet der Hook ein Problem in deiner Konfiguration, zum Beispiel ein Secret, das ein Scanner wie detect-secrets gefunden hat, behebe es: Verschiebe den Wert nach `secrets.yaml`, nimm die Datei in die `.gitignore` auf oder erlaube den Fund in der Baseline des Scanners.\n2. Kann der Hook gar nicht laufen (zum Beispiel „pre-commit not found“), wurde er für eine andere Umgebung installiert, etwa für ein Editor- oder Terminal-Add-on. Hooks laufen innerhalb von Home Assistant, das Werkzeug muss also dort verfügbar sein; andernfalls entferne den Hook aus `.git/hooks`.\n3. Dieser Hinweis verschwindet nach dem nächsten erfolgreichen Commit."
+    },
     "tracked_plaintext_secret": {
       "title": "Klartext-Secrets werden von Git verfolgt",
       "fix_flow": {
