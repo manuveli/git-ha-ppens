@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-07
+
+### Added
+- Repair "A Git hook rejected a commit" when one of the repository's own Git hooks, for example a `pre-commit` secret scanner such as detect-secrets, rejects a commit; it shows the hook and its output ([#88](https://github.com/manuveli/git-ha-ppens/issues/88))
+- README section on Git hooks: which hooks run, what they need inside Home Assistant, a detect-secrets example and troubleshooting ([#88](https://github.com/manuveli/git-ha-ppens/issues/88))
+
+### Fixed
+- A Git hook whose output contains "Permission denied" no longer raises the remote credentials repair ([#88](https://github.com/manuveli/git-ha-ppens/issues/88))
+- With commit signing, a merge commit rejected by a Git hook during a pull or push is aborted cleanly and no longer reported as a rejected push ([#88](https://github.com/manuveli/git-ha-ppens/issues/88))
+
 ## [1.7.0] - 2026-12-07
 
 ### Added
@@ -315,7 +325,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Default `.gitignore` entries for common HA files
 - Automated release workflow for HACS
 
-[Unreleased]: https://github.com/manuveli/git-ha-ppens/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/manuveli/git-ha-ppens/compare/v1.7.1...HEAD
+[1.7.1]: https://github.com/manuveli/git-ha-ppens/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/manuveli/git-ha-ppens/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/manuveli/git-ha-ppens/compare/v1.5.3...v1.6.0
 [1.5.3]: https://github.com/manuveli/git-ha-ppens/compare/v1.5.2...v1.5.3
