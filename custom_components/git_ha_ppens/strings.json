@@ -82,7 +82,8 @@
           "general": "General Settings",
           "gitignore": "Edit .gitignore",
           "restore": "Restore configuration",
-          "signing": "Commit signing"
+          "signing": "Commit signing",
+          "sops": "Secrets encryption (SOPS)"
         }
       },
       "restore": {
@@ -187,6 +188,34 @@
           "commit_signing": "Requires Git 2.34 or newer and ssh-keygen on the Home Assistant host.",
           "signing_key_path": "Absolute path to the private key. A key inside the repository must be excluded by .gitignore."
         }
+      },
+      "sops": {
+        "title": "Secrets encryption (SOPS)",
+        "description": "Encrypt secret files with SOPS and age before they are committed. Git then stores only an encrypted copy next to each file (for example `secrets.enc.yaml`), and the plaintext file is excluded by .gitignore. Encryption is off by default; nothing changes unless you turn it on here.\n\n- Leave the age key empty to keep the stored key. If no key is stored yet, a new key pair is generated and shown once.\n- Entering a different key re-encrypts the encrypted files for it and commits them. Earlier commits stay readable only with the old key, so keep the old key as long as you need that history.\n- Turning encryption off keeps the key and changes no files.\n\nThe `sops` program must be installed on the Home Assistant host.",
+        "data": {
+          "sops_enabled": "Encrypt secrets with SOPS",
+          "sops_age_key": "Age secret key",
+          "sops_age_recipient": "Age recipient (public key)",
+          "sops_secrets_files": "Secret files",
+          "sops_binary_path": "Path to the sops program"
+        },
+        "data_description": {
+          "sops_age_key": "Starts with AGE-SECRET-KEY-1. The stored key is never shown here; leave the field empty to keep it.",
+          "sops_age_recipient": "Starts with age1. Leave it unchanged to derive it from the key.",
+          "sops_secrets_files": "One path or glob pattern relative to the repository per line, for example `secrets.yaml` or `esphome/secrets.yaml`. Leave empty for the defaults.",
+          "sops_binary_path": "Absolute path to the sops executable. Leave empty to use sops from the PATH."
+        }
+      },
+      "sops_key_generated": {
+        "title": "Back up your new age key",
+        "description": "A new age key pair was generated. **This is the only time the secret key is shown.** Store it in a password manager or another safe place before you continue. Without it, the encrypted secrets in your repository cannot be decrypted, for example after setting up Home Assistant again.\n\nSecret key:\n\n`{secret_key}`\n\nRecipient (public key):\n\n`{recipient}`\n\nSubmit to turn on encryption with this key."
+      },
+      "sops_replace_secrets": {
+        "title": "Replace the encrypted secrets?",
+        "description": "These secret files differ from their encrypted copies in the repository: `{files}`.\n\nOnce encryption is on, the next commit replaces the encrypted copies with these local files. If the encrypted copies are current, for example after setting up Home Assistant again, leave the box unchecked and move these files out of the repository. Then turn encryption on again and call `git_ha_ppens.decrypt_secrets` to restore them from the repository.",
+        "data": {
+          "sops_replace_encrypted": "The local files are current and replace the encrypted copies"
+        }
       }
     },
     "error": {
@@ -208,12 +237,27 @@
       "signing_key_not_found": "The signing key was not found or cannot be read. Enter the absolute path to a readable private key file.",
       "signing_not_supported": "SSH commit signing requires Git 2.34 or newer and ssh-keygen on the Home Assistant host.",
       "signing_key_not_ignored": "The signing key is inside the repository and could be committed. Exclude it in .gitignore (for example `.ssh/`) and make sure it is not tracked.",
-      "signing_test_failed": "A test signature with this key failed. Use a private SSH key without a passphrase and check its file permissions."
+      "signing_test_failed": "A test signature with this key failed. Use a private SSH key without a passphrase and check its file permissions.",
+      "invalid_age_secret_key": "Invalid age secret key. It must start with AGE-SECRET-KEY-1 and have a valid checksum.",
+      "invalid_age_recipient": "Invalid age recipient. It must start with age1 and have a valid checksum.",
+      "sops_recipient_mismatch": "This recipient does not belong to the age key. Clear the field to derive it from the key.",
+      "sops_secrets_files_invalid": "Use paths relative to the repository: no absolute paths and no '..'.",
+      "sops_binary_path_invalid": "No executable file exists at this path.",
+      "sops_key_change_requires_enabled": "To change the age key, first turn encryption on again with the stored key (leave the key field empty), then enter the new key.",
+      "sops_not_loaded": "The integration is not loaded. Reload it before changing the age key.",
+      "sops_rotation_failed": "The age key could not be changed; the stored key stays in use. Check the Home Assistant logs.",
+      "sops_key_already_stored": "An age key was stored meanwhile, so the generated key was discarded and nothing was changed. Review the settings and save again.",
+      "sops_rotation_with_other_changes": "Change the age key on its own. Save changes to the secret files or the sops path before or after changing the key.",
+      "sops_binary_not_found": "The sops program was not found on the PATH. Install sops on the Home Assistant host or enter the path to the sops program.",
+      "sops_existing_sidecars_need_key": "The repository already holds encrypted secret files. Enter the age secret key they were encrypted for; a new key cannot decrypt them.",
+      "sops_key_cannot_decrypt": "This age key cannot decrypt the encrypted secret files in the repository. Enter the key they were encrypted for.",
+      "sops_settings_changed": "The SOPS settings were changed meanwhile, so nothing was saved. Review the settings and save again."
     },
     "abort": {
       "restore_preview_missing": "The restore preview expired. Start the restore flow again.",
       "restore_success": "Configuration restored from `{target_hash}` in new commit `{restore_hash}`.",
-      "restore_success_push_failed": "Configuration restored from `{target_hash}` in new local commit `{restore_hash}`, but pushing failed. Use the Push button to retry."
+      "restore_success_push_failed": "Configuration restored from `{target_hash}` in new local commit `{restore_hash}`, but pushing failed. Use the Push button to retry.",
+      "sops_replace_not_confirmed": "Encryption stays off and nothing was changed. To restore `{files}` from the repository, move these files out of the repository, turn encryption on again and call `git_ha_ppens.decrypt_secrets`."
     }
   },
   "entity": {
@@ -253,11 +297,22 @@
       },
       "garbage_size": {
         "name": "Git Garbage Size"
+      },
+      "sops_status": {
+        "name": "SOPS Status",
+        "state": {
+          "ready": "Ready",
+          "sops_not_found": "sops not found",
+          "key_missing": "Age key missing"
+        }
       }
     },
     "binary_sensor": {
       "dirty": {
         "name": "Uncommitted Changes"
+      },
+      "sops_ready": {
+        "name": "SOPS Ready"
       }
     },
     "button": {
@@ -418,6 +473,26 @@
     "gc": {
       "name": "Garbage Collection",
       "description": "Remove leftover temporary Git files older than two weeks and optimize the repository. History is never rewritten."
+    },
+    "encrypt_secrets": {
+      "name": "Encrypt Secrets",
+      "description": "Encrypt the configured secret files to their encrypted copies with SOPS. Nothing is staged or committed. Only offered while SOPS is enabled.",
+      "fields": {
+        "files": {
+          "name": "Files",
+          "description": "Secret files to encrypt, relative to the repository. They must match the configured secret files. If empty, every configured secret file is encrypted."
+        }
+      }
+    },
+    "decrypt_secrets": {
+      "name": "Decrypt Secrets",
+      "description": "Restore the configured secret files from their encrypted copies with SOPS. Refuses to overwrite a secret file with changes that are not encrypted yet. Only offered while SOPS is enabled.",
+      "fields": {
+        "files": {
+          "name": "Files",
+          "description": "Secret files to restore, relative to the repository. They must match the configured secret files and have an encrypted copy. If empty, every configured secret file with an encrypted copy is restored."
+        }
+      }
     }
   }
 }

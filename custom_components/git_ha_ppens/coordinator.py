@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -29,6 +29,12 @@ from .const import (
     EVENT_PULL,
     EVENT_PUSH,
     EVENT_RESTORE,
+    EVENT_SOPS_DECRYPTED,
+    EVENT_SOPS_ENCRYPTED,
+    EVENT_SOPS_ERROR,
+    SOPS_STATUS_KEY_MISSING,
+    SOPS_STATUS_READY,
+    SOPS_STATUS_SOPS_NOT_FOUND,
     STORAGE_KEY_PREFIX,
     STORAGE_LAST_FETCH_TIME,
     STORAGE_LAST_GC_TIME,
@@ -63,6 +69,12 @@ from .remote_auth import (
 from .repository_layout import (
     async_ensure_repository_layout_safe,
     create_repository_layout_issue_from_error,
+)
+from .sops_manager import (
+    SopsBinaryNotFoundError,
+    SopsConfigError,
+    SopsError,
+    SopsManager,
 )
 from .tracked_secrets import (
     async_sync_tracked_secrets_issue,
@@ -128,6 +140,9 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
         self._last_gc_time: datetime | None = None
         self._last_auto_gc_attempt: datetime | None = None
         self._maintenance_running = False
+        # Entities cannot await SopsManager.is_ready, so each poll caches it.
+        self._sops_status: str | None = None
+        self._sops_check_failing = False
 
         self._last_fetch_time: datetime | None = None
         self._last_pull_time: datetime | None = None
@@ -176,6 +191,30 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
     def auto_gc_enabled(self) -> bool:
         """Return whether scheduled garbage collection is enabled."""
         return self._auto_gc
+
+    @property
+    def sops_status(self) -> str | None:
+        """Return the SOPS readiness found by the last poll, if checked."""
+        return self._sops_status
+
+    async def _async_refresh_sops_status(self, sops_manager: SopsManager) -> None:
+        """Cache whether SOPS can run, without failing the status poll."""
+        try:
+            await sops_manager.get_binary_path()
+            ready = await sops_manager.is_ready()
+        except SopsBinaryNotFoundError:
+            status = SOPS_STATUS_SOPS_NOT_FOUND
+        except Exception as err:  # noqa: BLE001 - the poll must go on
+            # A lasting failure is reported once, not on every poll.
+            log = _LOGGER.debug if self._sops_check_failing else _LOGGER.warning
+            log("Could not check whether SOPS is ready: %s", err)
+            self._sops_check_failing = True
+            self._sops_status = None
+            return
+        else:
+            status = SOPS_STATUS_READY if ready else SOPS_STATUS_KEY_MISSING
+        self._sops_status = status
+        self._sops_check_failing = False
 
     def _apply_repository_metrics(self, metrics: RepositoryMetrics) -> None:
         """Store fresh metrics, update the repair, and notify entities."""
@@ -649,6 +688,73 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
         await self.async_request_refresh()
         return discarded_files
 
+    async def async_encrypt_secrets(
+        self, files: Sequence[str] | None = None
+    ) -> list[str]:
+        """Encrypt configured secrets to their sidecars; return the sidecars written.
+
+        Nothing is staged or committed.
+        """
+        return await self._async_run_sops_operation(
+            "encrypt",
+            EVENT_SOPS_ENCRYPTED,
+            files,
+            lambda sops_manager: sops_manager.encrypt_secrets(files),
+        )
+
+    async def async_decrypt_secrets(
+        self, files: Sequence[str] | None = None
+    ) -> list[str]:
+        """Decrypt configured secrets from their sidecars; return the files written."""
+        return await self._async_run_sops_operation(
+            "decrypt",
+            EVENT_SOPS_DECRYPTED,
+            files,
+            lambda sops_manager: sops_manager.decrypt_secrets(files),
+        )
+
+    async def _async_run_sops_operation(
+        self,
+        operation: str,
+        success_event: str,
+        requested: Sequence[str] | None,
+        run: Callable[[SopsManager], Awaitable[list[str]]],
+    ) -> list[str]:
+        """Run a SOPS operation under the Git lock and publish its result.
+
+        The error event names the affected files, or else the requested ones
+        that are configured secrets; the error message, which may quote any
+        requested name, only reaches the caller.
+
+        Raises:
+            SopsError: If SOPS is not enabled or the operation fails,
+                including file system errors it did not wrap itself.
+        """
+        sops_manager = self.git_manager.sops_manager
+        try:
+            if sops_manager is None:
+                raise SopsConfigError("SOPS is not enabled.")
+            async with self.git_lock:
+                try:
+                    files = await run(sops_manager)
+                except (OSError, UnicodeDecodeError) as err:
+                    raise SopsError(f"Could not {operation} secrets: {err}") from err
+        except SopsError as err:
+            affected = err.files or [
+                rel
+                for rel in requested or []
+                if sops_manager is not None and sops_manager.is_plain_secret_path(rel)
+            ]
+            self.hass.bus.async_fire(
+                EVENT_SOPS_ERROR, {"operation": operation, "files": affected}
+            )
+            await self.async_request_refresh()
+            raise
+
+        self.hass.bus.async_fire(success_event, {"files": files})
+        await self.async_request_refresh()
+        return files
+
     async def async_restore_snapshot(
         self,
         target_hash: str,
@@ -775,6 +881,7 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
             await async_sync_tracked_secrets_issue(
                 self.hass, self._entry_id, self.git_manager
             )
+            await self._async_refresh_sops_status(self.git_manager.sops_manager)
 
         auto_push_attempted = False
 

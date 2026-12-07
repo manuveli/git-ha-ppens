@@ -82,7 +82,8 @@
           "general": "Allgemeine Einstellungen",
           "gitignore": ".gitignore bearbeiten",
           "restore": "Konfiguration wiederherstellen",
-          "signing": "Commit-Signierung"
+          "signing": "Commit-Signierung",
+          "sops": "Secrets-Verschlüsselung (SOPS)"
         }
       },
       "restore": {
@@ -187,6 +188,34 @@
           "commit_signing": "Erfordert Git 2.34 oder neuer und ssh-keygen auf dem Home-Assistant-Host.",
           "signing_key_path": "Absoluter Pfad zum privaten Schlüssel. Ein Schlüssel im Repository muss per .gitignore ausgeschlossen sein."
         }
+      },
+      "sops": {
+        "title": "Secrets-Verschlüsselung (SOPS)",
+        "description": "Verschlüsselt Secret-Dateien mit SOPS und age, bevor sie committet werden. Git speichert dann neben jeder Datei nur eine verschlüsselte Kopie (zum Beispiel `secrets.enc.yaml`), und die Klartextdatei wird per .gitignore ausgeschlossen. Die Verschlüsselung ist standardmäßig aus; es ändert sich nichts, solange du sie hier nicht einschaltest.\n\n- Lass den age-Schlüssel leer, um den gespeicherten Schlüssel zu behalten. Ist noch keiner gespeichert, wird ein neues Schlüsselpaar erzeugt und einmalig angezeigt.\n- Ein anderer Schlüssel verschlüsselt die verschlüsselten Dateien neu für ihn und committet sie. Frühere Commits bleiben nur mit dem alten Schlüssel lesbar; bewahre den alten Schlüssel also auf, solange du diese Historie brauchst.\n- Das Ausschalten behält den Schlüssel und ändert keine Dateien.\n\nDas Programm `sops` muss auf dem Home-Assistant-Host installiert sein.",
+        "data": {
+          "sops_enabled": "Secrets mit SOPS verschlüsseln",
+          "sops_age_key": "Geheimer age-Schlüssel",
+          "sops_age_recipient": "age-Empfänger (öffentlicher Schlüssel)",
+          "sops_secrets_files": "Secret-Dateien",
+          "sops_binary_path": "Pfad zum Programm sops"
+        },
+        "data_description": {
+          "sops_age_key": "Beginnt mit AGE-SECRET-KEY-1. Der gespeicherte Schlüssel wird hier nie angezeigt; lass das Feld leer, um ihn zu behalten.",
+          "sops_age_recipient": "Beginnt mit age1. Lass ihn unverändert, um ihn aus dem Schlüssel abzuleiten.",
+          "sops_secrets_files": "Ein Pfad oder Glob-Muster relativ zum Repository pro Zeile, zum Beispiel `secrets.yaml` oder `esphome/secrets.yaml`. Leer lassen für die Standardwerte.",
+          "sops_binary_path": "Absoluter Pfad zur ausführbaren Datei sops. Leer lassen, um sops aus dem PATH zu verwenden."
+        }
+      },
+      "sops_key_generated": {
+        "title": "Sichere deinen neuen age-Schlüssel",
+        "description": "Ein neues age-Schlüsselpaar wurde erzeugt. **Der geheime Schlüssel wird nur dieses eine Mal angezeigt.** Speichere ihn in einem Passwortmanager oder an einem anderen sicheren Ort, bevor du fortfährst. Ohne ihn lassen sich die verschlüsselten Secrets in deinem Repository nicht entschlüsseln, zum Beispiel nach einer Neuinstallation von Home Assistant.\n\nGeheimer Schlüssel:\n\n`{secret_key}`\n\nEmpfänger (öffentlicher Schlüssel):\n\n`{recipient}`\n\nSende das Formular ab, um die Verschlüsselung mit diesem Schlüssel einzuschalten."
+      },
+      "sops_replace_secrets": {
+        "title": "Verschlüsselte Secrets ersetzen?",
+        "description": "Diese Secret-Dateien weichen von ihren verschlüsselten Kopien im Repository ab: `{files}`.\n\nSobald die Verschlüsselung eingeschaltet ist, ersetzt der nächste Commit die verschlüsselten Kopien durch diese lokalen Dateien. Sind die verschlüsselten Kopien aktuell, zum Beispiel nach einer Neuinstallation von Home Assistant, lass das Kästchen leer und verschiebe diese Dateien aus dem Repository. Schalte die Verschlüsselung danach erneut ein und rufe `git_ha_ppens.decrypt_secrets` auf, um sie aus dem Repository wiederherzustellen.",
+        "data": {
+          "sops_replace_encrypted": "Die lokalen Dateien sind aktuell und ersetzen die verschlüsselten Kopien"
+        }
       }
     },
     "error": {
@@ -208,12 +237,27 @@
       "signing_key_not_found": "Der Signierschlüssel wurde nicht gefunden oder ist nicht lesbar. Gib den absoluten Pfad zu einer lesbaren privaten Schlüsseldatei an.",
       "signing_not_supported": "SSH-Commit-Signierung erfordert Git 2.34 oder neuer und ssh-keygen auf dem Home-Assistant-Host.",
       "signing_key_not_ignored": "Der Signierschlüssel liegt im Repository und könnte committet werden. Schließe ihn per .gitignore aus (zum Beispiel `.ssh/`) und stelle sicher, dass er nicht getrackt ist.",
-      "signing_test_failed": "Eine Testsignatur mit diesem Schlüssel ist fehlgeschlagen. Verwende einen privaten SSH-Schlüssel ohne Passphrase und prüfe seine Dateiberechtigungen."
+      "signing_test_failed": "Eine Testsignatur mit diesem Schlüssel ist fehlgeschlagen. Verwende einen privaten SSH-Schlüssel ohne Passphrase und prüfe seine Dateiberechtigungen.",
+      "invalid_age_secret_key": "Ungültiger geheimer age-Schlüssel. Er muss mit AGE-SECRET-KEY-1 beginnen und eine gültige Prüfsumme haben.",
+      "invalid_age_recipient": "Ungültiger age-Empfänger. Er muss mit age1 beginnen und eine gültige Prüfsumme haben.",
+      "sops_recipient_mismatch": "Dieser Empfänger gehört nicht zum age-Schlüssel. Leere das Feld, um ihn aus dem Schlüssel abzuleiten.",
+      "sops_secrets_files_invalid": "Verwende Pfade relativ zum Repository: keine absoluten Pfade und kein '..'.",
+      "sops_binary_path_invalid": "Unter diesem Pfad gibt es keine ausführbare Datei.",
+      "sops_key_change_requires_enabled": "Um den age-Schlüssel zu ändern, schalte die Verschlüsselung zuerst mit dem gespeicherten Schlüssel wieder ein (Schlüsselfeld leer lassen) und gib dann den neuen Schlüssel ein.",
+      "sops_not_loaded": "Die Integration ist nicht geladen. Lade sie neu, bevor du den age-Schlüssel änderst.",
+      "sops_rotation_failed": "Der age-Schlüssel konnte nicht geändert werden; der gespeicherte Schlüssel bleibt in Gebrauch. Prüfe die Home-Assistant-Protokolle.",
+      "sops_key_already_stored": "Inzwischen wurde ein age-Schlüssel gespeichert. Der erzeugte Schlüssel wurde deshalb verworfen, und es wurde nichts geändert. Prüfe die Einstellungen und speichere erneut.",
+      "sops_rotation_with_other_changes": "Ändere den age-Schlüssel für sich allein. Speichere Änderungen an den Secret-Dateien oder am sops-Pfad vor oder nach dem Schlüsselwechsel.",
+      "sops_binary_not_found": "Das Programm sops wurde im PATH nicht gefunden. Installiere sops auf dem Home-Assistant-Host oder gib den Pfad zum Programm sops an.",
+      "sops_existing_sidecars_need_key": "Das Repository enthält bereits verschlüsselte Secret-Dateien. Gib den geheimen age-Schlüssel ein, für den sie verschlüsselt wurden; ein neuer Schlüssel kann sie nicht entschlüsseln.",
+      "sops_key_cannot_decrypt": "Dieser age-Schlüssel kann die verschlüsselten Secret-Dateien im Repository nicht entschlüsseln. Gib den Schlüssel ein, für den sie verschlüsselt wurden.",
+      "sops_settings_changed": "Die SOPS-Einstellungen wurden inzwischen geändert, deshalb wurde nichts gespeichert. Prüfe die Einstellungen und speichere erneut."
     },
     "abort": {
       "restore_preview_missing": "Die Vorschau ist abgelaufen. Starte die Wiederherstellung erneut.",
       "restore_success": "Konfiguration aus `{target_hash}` wurde im neuen Commit `{restore_hash}` wiederhergestellt.",
-      "restore_success_push_failed": "Konfiguration aus `{target_hash}` wurde im neuen lokalen Commit `{restore_hash}` wiederhergestellt, aber der Push ist fehlgeschlagen. Versuche es über den Push-Button erneut."
+      "restore_success_push_failed": "Konfiguration aus `{target_hash}` wurde im neuen lokalen Commit `{restore_hash}` wiederhergestellt, aber der Push ist fehlgeschlagen. Versuche es über den Push-Button erneut.",
+      "sops_replace_not_confirmed": "Die Verschlüsselung bleibt aus, und nichts wurde geändert. Um `{files}` aus dem Repository wiederherzustellen, verschiebe diese Dateien aus dem Repository, schalte die Verschlüsselung erneut ein und rufe `git_ha_ppens.decrypt_secrets` auf."
     }
   },
   "entity": {
@@ -253,11 +297,22 @@
       },
       "garbage_size": {
         "name": "Git-Garbage-Größe"
+      },
+      "sops_status": {
+        "name": "SOPS-Status",
+        "state": {
+          "ready": "Bereit",
+          "sops_not_found": "sops nicht gefunden",
+          "key_missing": "Age-Schlüssel fehlt"
+        }
       }
     },
     "binary_sensor": {
       "dirty": {
         "name": "Nicht committete Änderungen"
+      },
+      "sops_ready": {
+        "name": "SOPS bereit"
       }
     },
     "button": {
@@ -418,6 +473,26 @@
     "gc": {
       "name": "Garbage-Collection",
       "description": "Entfernt übrig gebliebene temporäre Git-Dateien, die älter als zwei Wochen sind, und optimiert das Repository. Die Historie wird nie umgeschrieben."
+    },
+    "encrypt_secrets": {
+      "name": "Secrets verschlüsseln",
+      "description": "Verschlüsselt die konfigurierten Secret-Dateien mit SOPS in ihre verschlüsselten Kopien. Es wird nichts gestagt oder committet. Nur verfügbar, solange SOPS aktiviert ist.",
+      "fields": {
+        "files": {
+          "name": "Dateien",
+          "description": "Zu verschlüsselnde Secret-Dateien, relativ zum Repository. Sie müssen zu den konfigurierten Secret-Dateien passen. Leer verschlüsselt alle konfigurierten Secret-Dateien."
+        }
+      }
+    },
+    "decrypt_secrets": {
+      "name": "Secrets entschlüsseln",
+      "description": "Stellt die konfigurierten Secret-Dateien mit SOPS aus ihren verschlüsselten Kopien wieder her. Überschreibt keine Secret-Datei mit Änderungen, die noch nicht verschlüsselt sind. Nur verfügbar, solange SOPS aktiviert ist.",
+      "fields": {
+        "files": {
+          "name": "Dateien",
+          "description": "Wiederherzustellende Secret-Dateien, relativ zum Repository. Sie müssen zu den konfigurierten Secret-Dateien passen und eine verschlüsselte Kopie haben. Leer stellt alle konfigurierten Secret-Dateien mit verschlüsselter Kopie wieder her."
+        }
+      }
     }
   }
 }
