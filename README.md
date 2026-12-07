@@ -12,7 +12,7 @@
   <a href="https://github.com/hacs/integration"><img src="https://img.shields.io/badge/HACS-Custom-41BDF5.svg?style=for-the-badge" alt="HACS Custom"></a>
   <a href="https://github.com/manuveli/git-ha-ppens/releases"><img src="https://img.shields.io/github/v/release/manuveli/git-ha-ppens?style=for-the-badge" alt="GitHub Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge" alt="License: MIT"></a>
-  <a href="https://www.home-assistant.io/"><img src="https://img.shields.io/badge/HA-2024.1+-blue?style=for-the-badge" alt="Home Assistant 2024.1+"></a>
+  <a href="https://www.home-assistant.io/"><img src="https://img.shields.io/badge/HA-2024.11+-blue?style=for-the-badge" alt="Home Assistant 2024.11+"></a>
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@
 
 <p align="center">
   <strong>GitOps for Home Assistant.</strong> Edit your config in VS Code or directly on GitHub, push the changes, and your HA instance pulls them automatically. Roll back any breaking change directly from the Home Assistant UI. Review config changes in a pull request before they ever reach your live system.<br><br>
-  git-ha-ppens brings native git directly into Home Assistant — auto-commit on file change, auto-push to your remote, and now <strong>auto-pull</strong> when new commits arrive. All configured through the UI, no command line needed.
+  git-ha-ppens brings native git directly into Home Assistant — auto-commit on file change, auto-push to your remote, and <strong>auto-pull</strong> when new commits arrive. All configured through the UI, no command line needed.
 </p>
 
 ---
@@ -32,7 +32,7 @@
 ### Prerequisites
 
 > **Requirements:**
-> - 🏠 Home Assistant **2024.1** or later
+> - 🏠 Home Assistant **2024.11** or later
 > - 🔧 **Git** available to the Home Assistant Core runtime
 >
 > The Home Assistant Core image used by Home Assistant OS and the official Home
@@ -57,7 +57,7 @@
 ### Manual Installation
 
 1. Download the latest release from the [Releases](https://github.com/manuveli/git-ha-ppens/releases) page
-2. Copy the `custom_components/git_ha_ppens` folder into your `config/custom_components/` directory
+2. Copy the `custom_components/git_ha_ppens` folder into your `config/custom_components/` directory; the folder name must stay `git_ha_ppens`
 3. **Restart** Home Assistant
 4. Go to **Settings → Devices & Services → Add Integration** and search for **git-ha-ppens**
 
@@ -120,13 +120,15 @@
 - 🔐 **Optional SOPS/age encryption** of secret files, so only encrypted copies are committed (off by default)
 
 ### ☁️ Remote Support
-- Push and pull from **GitHub**, **GitLab**, **Bitbucket**, or any git remote
-- **HTTPS** with personal access token or **SSH key** authentication
+- Push and pull from **GitHub**, **GitLab**, **Bitbucket**, self-hosted servers such as **Gitea** or **Forgejo**, or any git remote
+- **HTTPS** with personal access token or **SSH key** authentication; plain **HTTP** only for hosts in your local network
+- New repositories use the **default branch of the remote**, for example `master`
 
 ### 📊 Visibility & Monitoring
 - **12 sensors** + **1 binary sensor** for real-time git status and repository size, plus one of each for SOPS readiness while SOPS is enabled
 - **Events** for commit, push, pull, fetch, garbage collection, errors, and secret detection
 - 🧹 **Repository maintenance**: a repair warns about large leftover Git data, with optional scheduled `git gc`
+- 🩹 **Home Assistant repairs** explain problems that need your attention, such as rejected credentials or pushes, and most of them clear themselves once solved (see the [overview](#-troubleshooting))
 - Build dashboards, notifications, and automations around your config history
 
 ### 🩺 Diagnostics
@@ -222,6 +224,12 @@ setups. Bitbucket repository, project, or workspace access tokens commonly use
 `x-token-auth`; Bitbucket API tokens can use `x-bitbucket-api-token-auth` or the
 account's Bitbucket username. The setting is ignored for SSH and unauthenticated
 remotes.
+
+A new repository uses the default branch of the remote, for example `master`.
+If the remote is empty or cannot be reached, it uses `main`. Configure the
+remote during the initial setup: a repository that already has commits, for
+example because the remote was only added later in the options, keeps its
+current branch.
 
 #### Self-hosted Git servers (Gitea, Forgejo, GitLab, …)
 
@@ -751,9 +759,9 @@ Use these events as automation triggers to build notifications, dashboards, or r
 | Event | Fired when | Data |
 |-------|-----------|------|
 | `git_ha_ppens_commit` | A commit is created | `hash`, `message`, `author`, `changed_files`, `auto` |
-| `git_ha_ppens_push` | Commits are pushed | `commits_pushed` |
+| `git_ha_ppens_push` | Commits are pushed | `commits_pushed`, `auto` *(not sent by the `push` and `sync` actions)* |
 | `git_ha_ppens_pull` | Commits are pulled | `commits_pulled`, `changed_files`, `auto` |
-| `git_ha_ppens_fetch` | A fetch completes | — |
+| `git_ha_ppens_fetch` | A fetch completes | `auto` |
 | `git_ha_ppens_check_failed` | A pull or historical restore was blocked and rolled back by the configuration check | `errors`, `auto` |
 | `git_ha_ppens_restore` | A historical snapshot was restored as a new commit | `target_hash`, `target_message`, `restore_hash`, `commits_restored`, `changed_files`, `pushed`, `auto` |
 | `git_ha_ppens_gc` | A garbage collection finished | `git_dir_size_before`, `git_dir_size_after`, `garbage_size_before`, `garbage_size_after`, `freed_bytes` *(all in bytes)*, `auto` |
@@ -785,16 +793,19 @@ automation:
           message: "{{ states('sensor.git_ha_ppens_commits_behind') }} new commit(s) available on the remote."
 ```
 
-### ⬆️ Auto-push after every commit
+### ❗ Notify when a Git operation fails
 
 ```yaml
 automation:
-  - alias: "Git: Push after commit"
+  - alias: "Git: Operation failed"
     trigger:
-      - platform: state
-        entity_id: sensor.git_ha_ppens_last_commit
+      - platform: event
+        event_type: git_ha_ppens_error
     action:
-      - service: git_ha_ppens.push
+      - service: notify.mobile_app
+        data:
+          title: "git-ha-ppens: {{ trigger.event.data.operation }} failed"
+          message: "{{ trigger.event.data.error }}"
 ```
 
 ### 🔔 Notify when changes are uncommitted for over an hour
@@ -925,6 +936,26 @@ Start with **Settings → Devices & Services → git-ha-ppens → Diagnostics**
 and the Home Assistant logs. Diagnostics redact configured credentials and make
 it easier to identify repository, permission, and remote-status problems.
 
+### 🩹 Repairs
+
+Many problems that need your attention appear as a repair under **Settings →
+System → Repairs**. Each repair names the cause and the next steps. Most of
+them disappear on their own once the problem is solved.
+
+| Repair | Raised when | What to do |
+|--------|-------------|------------|
+| **Git remote rejected the credentials** | Fetch, pull, or push fails because the token or SSH key is rejected | Token setups can enter and verify a new token directly in the repair. It clears after the next successful synchronization |
+| **The Git remote rejected the push** *(also more specific variants for GitHub email privacy, protected branches, files that are too large, and diverged history)* | The remote refuses a push | Follow the steps in the repair. It clears after the next successful push |
+| **Automatic commits are blocked by a Git index lock** | A `.git/index.lock` cannot be removed safely | Make sure no Git process is running, then remove the exact lock path shown in the repair. It clears after the next successful check |
+| **Git operations are blocked by an embedded repository** | A nested Git repository or Gitlink was found | See [ESPHome or another app created an embedded Git repository](#troubleshooting-embedded-repository) below |
+| **Git repository contains large leftover data** | More than 1 GiB of leftover temporary Git files has accumulated | See [The `.git` directory is much larger than expected](#troubleshooting-large-git-directory) below |
+| **Commits cannot be signed** | Commit signing is enabled, but a commit cannot be signed | Check the key and its path under **Configure → Commit signing**. It clears after the next signed commit |
+| **A Git hook rejected a commit** | One of your own [Git hooks](#-git-hooks) rejects a commit | See [A Git hook rejected a commit](#troubleshooting-git-hook) below |
+| **Plaintext secrets are tracked by Git** | SOPS is enabled, but Git tracks a secret file in plaintext | Submit the repair, see [Plaintext secrets already tracked by Git](#-plaintext-secrets-already-tracked-by-git) |
+| **Secrets could not be encrypted or decrypted** | `sops` fails while SOPS is enabled | See [Secrets encryption with SOPS](#-secrets-encryption-with-sops-optional-options-menu-only). It clears once encryption and decryption work again |
+
+### ❓ Common problems
+
 <details>
 <summary><strong>❌ "Git is not installed"</strong></summary>
 
@@ -934,17 +965,10 @@ error, restart Home Assistant and install any pending Core update. For a custom
 container image, install Git in that image during its build.
 
 If your prompt starts with `[core-ssh ~]`, you are inside the separate
-**Terminal & SSH** add-on. Git is bundled with the official add-on, but on an
-Alpine-based terminal image it can also be installed with:
-
-```bash
-apk add git
-```
-
-This makes Git available for manual commands inside that terminal container,
-for example against the shared `/config` directory. It does **not** install Git
-for git-ha-ppens: the integration runs inside Home Assistant Core and therefore
-needs Git in the Core container.
+**Terminal & SSH** add-on. Git in that terminal is independent of Home
+Assistant Core: having or installing Git there does **not** make it available
+to git-ha-ppens, because the integration runs inside the Home Assistant Core
+container.
 
 If the error occurs with an up-to-date official Home Assistant image, include
 your Home Assistant version and diagnostics when reporting the problem.
@@ -962,7 +986,7 @@ your Home Assistant version and diagnostics when reporting the problem.
 </details>
 
 <details>
-<summary><strong>❌ Push fails with "permission denied", "401", or "403"</strong></summary>
+<summary><strong>❌ Push, pull, or fetch fails with "permission denied", "401", or "403"</strong></summary>
 
 - When the remote rejects the credentials, git-ha-ppens raises a repair under **Settings → System → Repairs**. For token authentication you can enter and verify a new token directly in that repair; it disappears automatically after the next successful synchronization
 - Check that the remote URL is correct and the repository exists
@@ -979,9 +1003,30 @@ your Home Assistant version and diagnostics when reporting the problem.
 - Press **Fetch** and check the `commits_behind` and `last_fetch_time` sensors
 - Confirm that the incoming commits are on the tracked branch
 - If the pre-deploy check blocked the pull, review the persistent notification, fix the remote configuration, and push a new commit. The same failing revision is skipped; the new revision is merged and validated automatically. With Auto-Push enabled, the recovered merge is also pushed back to the remote
-- If Git reports a real merge conflict, git-ha-ppens aborts the merge without changing either branch. Resolve the conflicting changes manually, then use **Pull** or **Push** again
+- If Git reports a real merge conflict, git-ha-ppens aborts the merge without changing either branch. The error names the conflicting files. Resolve the conflicting changes manually, then use **Pull** or **Push** again
+- Check **Settings → System → Repairs**: rejected credentials, an embedded repository, plaintext secrets tracked by Git, or secrets that could not be decrypted also stop automatic pulls until they are resolved
 </details>
 
+<details>
+<summary><strong>❌ The branch is <code>main</code>, but the remote uses <code>master</code></strong></summary>
+
+Push, pull, and fetch always use the branch that is currently checked out.
+When git-ha-ppens creates a new repository, it asks the remote for its default
+branch and uses it. If the remote is empty or cannot be reached, it uses
+`main`.
+
+A repository that already has commits is never moved to another branch. This
+affects installations set up before version 1.5.2 and setups where the remote
+was only added later in the options, because the first commit already exists
+on `main` by then. git-ha-ppens then pushes to a separate `main` branch next to
+the remote's `master`.
+
+The easiest fix is to make `main` the default branch on your Git server. To
+use `master` instead, switch the local repository to it manually with Git while
+**Auto-Commit** and **Auto-Pull** are turned off.
+</details>
+
+<a id="troubleshooting-embedded-repository"></a>
 <details>
 <summary><strong>❌ ESPHome or another app created an embedded Git repository</strong></summary>
 
@@ -1109,10 +1154,6 @@ Repositories excluded by the outer `.gitignore` do not block git-ha-ppens.
 Correctly declared Git submodules are also allowed for compatibility, but
 git-ha-ppens does not commit, pull, push, or otherwise manage their contents
 recursively.
-
-For manual installations, also verify that the integration directory is named
-`/config/custom_components/git_ha_ppens`; `/config/custom_components/githappens`
-is not the supported component path and is unrelated to the Git collision.
 </details>
 
 <details>
@@ -1124,6 +1165,8 @@ is not the supported component path and is unrelated to the Git collision.
 - Review HA logs for file watcher errors
 - If a Git operation was interrupted, git-ha-ppens automatically removes a regular `.git/index.lock` after it has been stale for at least 15 minutes and retries once
 - If Home Assistant shows an **Automatic commits are blocked** repair, first make sure no Git process is running, then remove the exact lock path shown in the repair. The repair clears automatically after the next successful check
+- Check **Settings → System → Repairs**: a rejected Git hook, a commit that cannot be signed, plaintext secrets tracked by Git, or an embedded repository also stop commits until they are resolved. Your changes stay in the working tree
+- With SOPS enabled, an edit to a secret file alone is picked up by the periodic check instead of the file watcher, see [Limitations](#️-limitations)
 </details>
 
 <details>
@@ -1153,8 +1196,10 @@ Ignored files are not part of the restore and remain untouched.
 - The warning is best-effort, runs when the integration loads, and does not block commits or pushes
 - If a credential has already been pushed, revoke or rotate it immediately. Adding the file to `.gitignore` does not remove the credential from existing Git history
 - To block commits that contain secrets, use a secret scanner as a [Git hook](#-git-hooks)
+- To back up secret files such as `secrets.yaml` without exposing them, enable [SOPS encryption](#-secrets-encryption-with-sops-optional-options-menu-only), so only encrypted copies are committed
 </details>
 
+<a id="troubleshooting-git-hook"></a>
 <details>
 <summary><strong>❌ "A Git hook rejected a commit"</strong></summary>
 
@@ -1163,6 +1208,7 @@ Ignored files are not part of the restore and remain untouched.
 - "`pre-commit` not found" or "No such file or directory" means the hook was installed for another environment, see [Git hooks](#-git-hooks). Remove the hook from `.git/hooks/` if Home Assistant cannot run it
 </details>
 
+<a id="troubleshooting-large-git-directory"></a>
 <details>
 <summary><strong>❌ The <code>.git</code> directory is much larger than expected</strong></summary>
 
