@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-07
+
+### Added
+- Optional SOPS/age encryption of secret files such as `secrets.yaml`: only encrypted copies are committed, with key generation and rotation, an optional verified sops download, `encrypt_secrets`/`decrypt_secrets` actions, and SOPS status entities. Disabled by default; existing installations are unaffected. Thanks to [@JtheGunner](https://github.com/JtheGunner) ([#86](https://github.com/manuveli/git-ha-ppens/issues/86), [#96](https://github.com/manuveli/git-ha-ppens/issues/96), [#97](https://github.com/manuveli/git-ha-ppens/issues/97))
+- Repair that explains why secrets could not be encrypted or decrypted; it clears itself once SOPS works again ([#86](https://github.com/manuveli/git-ha-ppens/issues/86))
+
+### Fixed
+- A failed pull now names the conflicting files instead of only showing the fetch output ([#86](https://github.com/manuveli/git-ha-ppens/issues/86))
+
 ## [1.6.0] - 2026-11-30
 
 ### Added
@@ -306,7 +315,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Default `.gitignore` entries for common HA files
 - Automated release workflow for HACS
 
-[Unreleased]: https://github.com/manuveli/git-ha-ppens/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/manuveli/git-ha-ppens/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/manuveli/git-ha-ppens/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/manuveli/git-ha-ppens/compare/v1.5.3...v1.6.0
 [1.5.3]: https://github.com/manuveli/git-ha-ppens/compare/v1.5.2...v1.5.3
 [1.5.2]: https://github.com/manuveli/git-ha-ppens/compare/v1.5.1...v1.5.2
