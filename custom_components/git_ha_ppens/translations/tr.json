@@ -243,7 +243,8 @@
       "sops_download_unusable": "sops indirildi ancak burada kullanılamıyor, bu yüzden şifreleme onu bulamaz. Nedeni günlükte yazar, örneğin noexec ile bağlanmış bir `.storage` klasörü.",
       "sops_existing_sidecars_need_key": "Depo zaten şifrelenmiş gizli bilgi dosyaları içeriyor. Bunların şifrelendiği age gizli anahtarını girin; yeni bir anahtar bunları çözemez.",
       "sops_key_cannot_decrypt": "Bu age anahtarı depodaki şifrelenmiş gizli bilgi dosyalarını çözemiyor. Bunların şifrelendiği anahtarı girin.",
-      "sops_settings_changed": "SOPS ayarları bu arada değiştirildi, bu yüzden hiçbir şey kaydedilmedi. Ayarları gözden geçirip yeniden kaydedin."
+      "sops_settings_changed": "SOPS ayarları bu arada değiştirildi, bu yüzden hiçbir şey kaydedilmedi. Ayarları gözden geçirip yeniden kaydedin.",
+      "sops_value_would_change": "SOPS tüm sırları şifreleyemiyor: {details}. Dosyadaki değeri düzeltip yeniden kaydedin; hiçbir şey değiştirilmedi."
     },
     "abort": {
       "restore_preview_missing": "Önizlemenin süresi doldu. Geri yüklemeyi yeniden başlatın.",
@@ -458,6 +459,10 @@
           "no_tracked_secrets": "Artık hiçbir düz metin gizli bilgi dosyası izlenmiyor."
         }
       }
+    },
+    "sops_failed": {
+      "title": "Sırlar şifrelenemedi veya şifresi çözülemedi",
+      "description": "SOPS şifrelemesi etkin, ancak bazı sır dosyalarında başarısız oldu.\n\nHata: `{error}`\n\n- Bir sır **şifrelenemediyse**, diğer yapılandırma değişiklikleri yine de commit edilir. Sorun giderilene kadar sır dosyası son şifrelenmiş sürümünü korur; bu nedenle üzerindeki değişiklikler henüz yedeklenmez. Değişecek değerleri (tarihler, saatler, `yes`/`off`, `400.0`) tırnak içine alın veya `!include` gibi desteklenmeyen etiketleri kaldırın.\n- Uzak depodan alınan sırların **şifresi çözülemediyse**, pull geri alındı ve otomatik pull'lar uzak depo değişene kadar bekler. Genellikle age anahtarı başka bir örnekte değiştirilmiştir: Yeni anahtarı **Ayarlar → Cihazlar ve hizmetler → git-ha-ppens → Yapılandır → Sır şifreleme (SOPS)** altında girin.\n\nBu onarım, şifreleme ve şifre çözme yeniden çalıştığında kaybolur."
     }
   },
   "services": {

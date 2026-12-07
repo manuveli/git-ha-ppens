@@ -263,7 +263,8 @@
       "sops_download_unusable": "sops was downloaded, but it cannot be used here, so encryption would not find it. The log names the reason, for example a `.storage` folder mounted noexec.",
       "sops_existing_sidecars_need_key": "The repository already holds encrypted secret files. Enter the age secret key they were encrypted for; a new key cannot decrypt them.",
       "sops_key_cannot_decrypt": "This age key cannot decrypt the encrypted secret files in the repository. Enter the key they were encrypted for.",
-      "sops_settings_changed": "The SOPS settings were changed meanwhile, so nothing was saved. Review the settings and save again."
+      "sops_settings_changed": "The SOPS settings were changed meanwhile, so nothing was saved. Review the settings and save again.",
+      "sops_value_would_change": "SOPS cannot encrypt every secret: {details}. Fix the value in the file and save again; nothing was changed."
     },
     "abort": {
       "restore_preview_missing": "The restore preview expired. Start the restore flow again.",
@@ -478,6 +479,10 @@
           "no_tracked_secrets": "No plaintext secret files are tracked anymore."
         }
       }
+    },
+    "sops_failed": {
+      "title": "Secrets could not be encrypted or decrypted",
+      "description": "SOPS encryption is enabled, but it failed for some secret files.\n\nError: `{error}`\n\n- If a secret could not be **encrypted**, other configuration changes are still committed. The secret file keeps its last encrypted version until the problem is fixed, so edits to it are not backed up yet. Quote values that would change (dates, times, `yes`/`off`, `400.0`) or remove unsupported tags such as `!include`.\n- If secrets pulled from the remote could not be **decrypted**, the pull was rolled back and automatic pulls wait until the remote changes. This usually means the age key was changed on another instance: enter the new key under **Settings → Devices & services → git-ha-ppens → Configure → Secrets encryption (SOPS)**.\n\nThis repair disappears once encryption and decryption work again."
     }
   },
   "services": {

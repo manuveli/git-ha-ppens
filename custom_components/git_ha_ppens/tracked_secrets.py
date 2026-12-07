@@ -23,10 +23,13 @@ from .const import (
     CONF_SOPS_SECRETS_FILES,
     DEFAULT_SOPS_SECRETS_FILES,
     DOMAIN,
+    REPAIR_SOPS_FAILED,
     REPAIR_TRACKED_PLAINTEXT_SECRET,
+    sops_failed_issue_id,
     tracked_plaintext_secret_issue_id,
 )
 from .git_manager import GitError, GitManager, TrackedPlaintextSecretError
+from .remote_auth import format_error
 from .sops_manager import SopsManager
 
 _LOGGER = logging.getLogger(__name__)
@@ -129,3 +132,54 @@ async def async_sync_tracked_secrets_issue(
         create_tracked_secrets_issue(hass, entry_id, paths)
     else:
         delete_tracked_secrets_issue(hass, entry_id)
+
+
+def create_sops_failed_issue(hass: HomeAssistant, entry_id: str, error: str) -> None:
+    """Create a repair telling the user that secrets could not be synced."""
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        sops_failed_issue_id(entry_id),
+        is_fixable=False,
+        is_persistent=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key=REPAIR_SOPS_FAILED,
+        translation_placeholders={"error": format_error(GitError(error))},
+        data={"entry_id": entry_id},
+    )
+
+
+def delete_sops_failed_issue(hass: HomeAssistant, entry_id: str) -> None:
+    """Delete the repair for secrets SOPS could not sync."""
+    ir.async_delete_issue(hass, DOMAIN, sops_failed_issue_id(entry_id))
+
+
+def sync_sops_failed_issue(
+    hass: HomeAssistant,
+    entry_id: str,
+    git_manager: GitManager,
+) -> None:
+    """Align the repair with the Git layer's current SOPS state.
+
+    Called on every coordinator refresh, so every path that encrypts or
+    decrypts (file watcher, services, buttons, pull, push fallback, restore)
+    is covered without wiring each error handler. No command is run here.
+    The messages never hold secret values: SOPS output is redacted and only
+    file and key names are reported.
+    """
+    failure = git_manager.secrets_failure
+    issue_exists = (
+        ir.async_get(hass).async_get_issue(DOMAIN, sops_failed_issue_id(entry_id))
+        is not None
+    )
+    if failure is None:
+        if issue_exists:
+            delete_sops_failed_issue(hass, entry_id)
+        return
+    if not issue_exists:
+        _LOGGER.error(
+            "Secrets could not be encrypted or decrypted with SOPS. A repair "
+            "has been created under Settings > System > Repairs: %s",
+            failure,
+        )
+    create_sops_failed_issue(hass, entry_id, failure)

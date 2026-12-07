@@ -334,6 +334,11 @@ and **3.13.3**; older versions are untested.
 5. A generated key is shown **once**. Back it up (see below), then submit to
    turn encryption on. The integration reloads with the new settings.
 
+Before encryption is turned on, every configured YAML or JSON secret file is
+encrypted and decrypted once with a throwaway key. If a value would come back
+different (see **Limitations** below), encryption stays off and the
+form names the file, never the value, so you can fix it first.
+
 If a secret file differs from its encrypted copy in the repository when you
 turn encryption on, a confirmation step names it: the next commit would replace
 the encrypted copy with the local file. Confirm only if the local files are
@@ -348,7 +353,24 @@ refused if a custom rule re-includes it. git-ha-ppens also adds
 `!*.enc.yaml`, `!*.enc.yml` and `!*.enc.json` to `.gitignore` and creates a
 `.sops.yaml` for your recipient if the repository has none. Pulls, restores and
 the merge a push falls back to decrypt the encrypted copies they change and
-write every secret file that is missing.
+write every secret file that is missing. A secret whose content did not change
+is never encrypted again, even if its formatting differs from what `sops`
+writes, so several instances can share one repository without conflicts.
+
+If `sops` fails, git-ha-ppens raises the repair **Secrets could not be
+encrypted or decrypted** with the reason; it disappears once encryption and
+decryption work again:
+
+- A secret file that cannot be **encrypted** (for example because a value would
+  change, or the file was emptied) keeps its last encrypted copy. All other
+  changes are still committed and pushed, so one bad value never stops your
+  backups. Edits to that secret file are not backed up until it is fixed.
+- If secrets pulled from the remote cannot be **decrypted**, typically because
+  the key was changed on another instance, the pull is rolled back completely
+  and automatic pulls pause until the remote changes again or you enter the
+  new key. Your local files stay as they are.
+- A `sops` run that does not finish within 120 seconds is stopped and reported
+  instead of blocking all Git operations.
 
 Entering a different key later re-encrypts the encrypted copies for it and
 commits them. If the stored key cannot decrypt the encrypted copies, for
@@ -430,9 +452,11 @@ To restore your secrets on a new instance or a fresh clone:
 2. If the confirmation step names secret files (such as the placeholder
    `secrets.yaml`), leave the box unchecked, move those files out of the
    repository and enable SOPS again.
-3. Call `git_ha_ppens.decrypt_secrets` to write the secret files from their
-   encrypted copies. A pull, restore or push merge that applies changes also
-   writes missing secret files.
+3. Secret files that do not exist yet are written from their encrypted copies
+   right after the integration loads. You can also call
+   `git_ha_ppens.decrypt_secrets`, and a pull, restore or push merge that
+   applies changes writes missing secret files as well. Existing files are
+   never overwritten this way.
 
 #### 🩹 Plaintext secrets already tracked by Git
 
@@ -447,9 +471,10 @@ git-ha-ppens with SOPS enabled, so back them up there first.
 
 #### ⚠️ Limitations
 
-- Editing only a secret file does not trigger an auto-commit, because the
-  plaintext file is ignored by Git. The next commit includes its encrypted
-  copy.
+- Editing only a secret file is not seen by the file watcher, because the
+  plaintext file is ignored by Git. The periodic check (every commit interval)
+  notices it and commits the encrypted copy; any earlier commit includes it
+  too.
 - If a secret is saved while a pull, push merge or restore is also changing
   it, the operation fails and is rolled back, and the saved content is kept.
   After a pull or push merge, the next sync then reports a conflict on the
@@ -465,7 +490,15 @@ git-ha-ppens with SOPS enabled, so back them up there first.
   same values: unquoted dates, times, very large numbers, words such as `yes`
   or `off`, numbers such as `400.0`, and tags such as `!include` or
   `!env_var`. It is also refused if any value would stay unencrypted, because
-  of `.sops.yaml` rules or a key ending in `_unencrypted`.
+  of `.sops.yaml` rules or a key ending in `_unencrypted`. A refused file keeps
+  its last encrypted copy and raises the repair described above; other changes
+  are still committed. An emptied YAML secret file is refused the same way.
+- If two instances turn on SOPS independently before either has pulled the
+  other's encrypted copy, Git reports a conflict on that encrypted copy and the
+  push or pull is rolled back; the error names the file. Turn SOPS on for one
+  instance first, push, and let the others pull before enabling it there.
+- Restoring a commit from before a key change needs the old key, so the
+  restore fails and is rolled back while only the new key is stored.
 - The key is stored in the config entry (see above).
 - `sops` runs with an empty home directory and ignores age keys found on the
   host; the configured key is the only age key it uses. If your `.sops.yaml`
@@ -482,7 +515,8 @@ git-ha-ppens with SOPS enabled, so back them up there first.
 - Repositories where `.git` is a file instead of a directory (Git worktrees and
   submodules) are not supported.
 - Decrypting writes the file the way `sops` formats it, so blank lines and
-  quoting can change.
+  quoting can change. An existing file keeps its permissions; a new one is
+  readable by the Home Assistant user only.
 
 > 💡 **Tip:** All settings can be changed later via **Settings → Devices & Services → git-ha-ppens → Configure**. The options menu provides **General Settings**, **Edit .gitignore**, **Restore configuration**, **Commit signing**, and **Secrets encryption (SOPS)**.
 

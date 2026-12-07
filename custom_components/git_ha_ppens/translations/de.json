@@ -263,7 +263,8 @@
       "sops_download_unusable": "sops wurde heruntergeladen, kann hier aber nicht verwendet werden, daher würde die Verschlüsselung es nicht finden. Der Grund steht im Log, zum Beispiel ein mit noexec eingehängter `.storage`-Ordner.",
       "sops_existing_sidecars_need_key": "Das Repository enthält bereits verschlüsselte Secret-Dateien. Gib den geheimen age-Schlüssel ein, für den sie verschlüsselt wurden; ein neuer Schlüssel kann sie nicht entschlüsseln.",
       "sops_key_cannot_decrypt": "Dieser age-Schlüssel kann die verschlüsselten Secret-Dateien im Repository nicht entschlüsseln. Gib den Schlüssel ein, für den sie verschlüsselt wurden.",
-      "sops_settings_changed": "Die SOPS-Einstellungen wurden inzwischen geändert, deshalb wurde nichts gespeichert. Prüfe die Einstellungen und speichere erneut."
+      "sops_settings_changed": "Die SOPS-Einstellungen wurden inzwischen geändert, deshalb wurde nichts gespeichert. Prüfe die Einstellungen und speichere erneut.",
+      "sops_value_would_change": "SOPS kann nicht alle Secrets verschlüsseln: {details}. Korrigiere den Wert in der Datei und speichere erneut; es wurde nichts geändert."
     },
     "abort": {
       "restore_preview_missing": "Die Vorschau ist abgelaufen. Starte die Wiederherstellung erneut.",
@@ -478,6 +479,10 @@
           "no_tracked_secrets": "Es werden keine Klartext-Secret-Dateien mehr verfolgt."
         }
       }
+    },
+    "sops_failed": {
+      "title": "Secrets konnten nicht ver- oder entschlüsselt werden",
+      "description": "Die SOPS-Verschlüsselung ist aktiv, ist aber bei einigen Secret-Dateien fehlgeschlagen.\n\nFehler: `{error}`\n\n- Konnte ein Secret nicht **verschlüsselt** werden, werden andere Konfigurationsänderungen trotzdem committet. Die Secret-Datei behält ihre letzte verschlüsselte Fassung, bis das Problem behoben ist; Änderungen daran sind also noch nicht gesichert. Setze Werte, die sich ändern würden (Datum, Uhrzeit, `yes`/`off`, `400.0`), in Anführungszeichen oder entferne nicht unterstützte Tags wie `!include`.\n- Konnten vom Remote geholte Secrets nicht **entschlüsselt** werden, wurde der Pull zurückgerollt, und automatische Pulls warten, bis sich das Remote ändert. Meist wurde der age-Schlüssel auf einer anderen Instanz geändert: Gib den neuen Schlüssel unter **Einstellungen → Geräte & Dienste → git-ha-ppens → Konfigurieren → Secrets-Verschlüsselung (SOPS)** ein.\n\nDieser Hinweis verschwindet, sobald Ver- und Entschlüsselung wieder funktionieren."
     }
   },
   "services": {

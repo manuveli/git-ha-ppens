@@ -246,7 +246,8 @@
       "sops_download_unusable": "sops a été téléchargé, mais ne peut pas être utilisé ici, le chiffrement ne le trouverait donc pas. Le journal indique la raison, par exemple un dossier `.storage` monté en noexec.",
       "sops_existing_sidecars_need_key": "Le dépôt contient déjà des fichiers de secrets chiffrés. Saisissez la clé secrète age pour laquelle ils ont été chiffrés ; une nouvelle clé ne peut pas les déchiffrer.",
       "sops_key_cannot_decrypt": "Cette clé age ne peut pas déchiffrer les fichiers de secrets chiffrés du dépôt. Saisissez la clé pour laquelle ils ont été chiffrés.",
-      "sops_settings_changed": "Les paramètres SOPS ont été modifiés entre-temps, rien n’a donc été enregistré. Vérifiez les paramètres et enregistrez de nouveau."
+      "sops_settings_changed": "Les paramètres SOPS ont été modifiés entre-temps, rien n’a donc été enregistré. Vérifiez les paramètres et enregistrez de nouveau.",
+      "sops_value_would_change": "SOPS ne peut pas chiffrer tous les secrets : {details}. Corrigez la valeur dans le fichier et enregistrez à nouveau ; rien n’a été modifié."
     },
     "abort": {
       "restore_preview_missing": "L’aperçu a expiré. Recommencez la restauration.",
@@ -461,6 +462,10 @@
           "no_tracked_secrets": "Plus aucun fichier de secrets en clair n’est suivi."
         }
       }
+    },
+    "sops_failed": {
+      "title": "Les secrets n’ont pas pu être chiffrés ou déchiffrés",
+      "description": "Le chiffrement SOPS est activé, mais il a échoué pour certains fichiers de secrets.\n\nErreur : `{error}`\n\n- Si un secret n’a pas pu être **chiffré**, les autres modifications de configuration sont tout de même commitées. Le fichier de secrets conserve sa dernière version chiffrée jusqu’à la correction du problème ; ses modifications ne sont donc pas encore sauvegardées. Mettez entre guillemets les valeurs qui changeraient (dates, heures, `yes`/`off`, `400.0`) ou supprimez les balises non prises en charge comme `!include`.\n- Si des secrets récupérés depuis le dépôt distant n’ont pas pu être **déchiffrés**, le pull a été annulé et les pulls automatiques attendent que le dépôt distant change. En général, la clé age a été changée sur une autre instance : saisissez la nouvelle clé sous **Paramètres → Appareils et services → git-ha-ppens → Configurer → Chiffrement des secrets (SOPS)**.\n\nCette réparation disparaît dès que le chiffrement et le déchiffrement fonctionnent à nouveau."
     }
   },
   "services": {

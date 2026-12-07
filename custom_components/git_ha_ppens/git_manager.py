@@ -406,6 +406,15 @@ class SecretsError(GitError):
     """
 
 
+class IncomingSecretsError(SecretsError):
+    """Raised when secrets that Git brought in cannot be decrypted.
+
+    The merge or restore was rolled back. Retrying the same remote state
+    fails the same way, for example while the configured key cannot decrypt
+    sidecars encrypted after a key rotation on another instance.
+    """
+
+
 class TrackedPlaintextSecretError(SecretsError):
     """Raised when plaintext secret files are tracked while SOPS is enabled.
 
@@ -474,6 +483,11 @@ class GitManager:
         self._signing_key_path = signing_key_path or None
         self._signing_failure: str | None = None
         self._sops_manager = sops_manager
+        # Hash algorithm of the repository's objects, read once when needed
+        self._object_format: str | None = None
+        # Why SOPS last blocked a commit ("encrypt") or a pull ("decrypt");
+        # empty while it works. Synced to a repair by the coordinator.
+        self._secrets_failures: dict[str, str] = {}
         if sops_manager is not None:
             sops_manager.is_committed = self._is_in_history
 
@@ -508,6 +522,24 @@ class GitManager:
     def signing_failure(self) -> str | None:
         """Return the last commit signing error until a commit succeeds."""
         return self._signing_failure
+
+    @property
+    def secrets_failure(self) -> str | None:
+        """Return why SOPS blocks commits or pulls, or None while it works."""
+        if not self._secrets_failures:
+            return None
+        return "\n".join(
+            self._secrets_failures[key]
+            for key in ("encrypt", "decrypt")
+            if key in self._secrets_failures
+        )
+
+    def _record_secrets_failure(self, kind: str, message: str | None) -> None:
+        """Remember (or with None forget) a SOPS failure of one kind."""
+        if message is None:
+            self._secrets_failures.pop(kind, None)
+        else:
+            self._secrets_failures[kind] = message
 
     def record_signing_failure(self, message: str) -> None:
         """Remember a signing problem detected outside of "git commit"."""
@@ -577,6 +609,23 @@ class GitManager:
             max(before.git_dir_size - after.git_dir_size, 0),
         )
         return GarbageCollectionResult(before=before, after=after)
+
+    def _with_merge_conflicts(self, message: str, stdout: str) -> str:
+        """Append the conflicts a failed merge reported on stdout.
+
+        Git prints merge conflicts to stdout, while the message comes from
+        stderr whenever there is any, for example the fetch progress of a
+        pull. Without these lines the error would not say what failed. The
+        error classification above still sees only the original message.
+        """
+        conflicts = [
+            line.strip()
+            for line in stdout.splitlines()
+            if line.startswith(("CONFLICT", "Automatic merge failed"))
+        ]
+        if not conflicts:
+            return message
+        return "\n".join([message, *(self._redact_text(line) for line in conflicts)])
 
     async def _run_git(
         self,
@@ -649,7 +698,9 @@ class GitManager:
                 reason = classify_push_rejection(safe_error)
                 if reason is not None:
                     raise RemotePushRejectedError(safe_error, reason)
-            raise GitError(safe_error)
+            raise GitError(
+                self._with_merge_conflicts(safe_error, stdout if stderr else "")
+            )
 
         if (
             self.signing_enabled
@@ -1374,8 +1425,30 @@ class GitManager:
             )
         return tracked
 
-    async def _is_in_history(self, path: str, blob_id: str) -> bool:
-        """Return whether HEAD's history holds ``blob_id`` at ``path``."""
+    async def _get_object_format(self) -> str:
+        """Return the repository's object hash algorithm, "sha1" or "sha256".
+
+        Git versions without SHA-256 support print the option back instead,
+        and their repositories always use SHA-1.
+        """
+        if self._object_format is None:
+            output = await self._run_git(
+                "rev-parse", "--show-object-format", check=False
+            )
+            self._object_format = "sha256" if output.strip() == "sha256" else "sha1"
+        return self._object_format
+
+    async def _is_in_history(
+        self, path: str, blob_ids: Mapping[str, str | None]
+    ) -> bool:
+        """Return whether HEAD's history holds a blob at ``path``.
+
+        ``blob_ids`` holds the blob's object ID per hash algorithm; the one
+        the repository uses is looked up. Without it the answer is False.
+        """
+        blob_id = blob_ids.get(await self._get_object_format())
+        if not blob_id:
+            return False
         commit = await self._run_git(
             "log", "-1", "-m", "--full-history", "--format=%H",
             f"--find-object={blob_id}", "HEAD", "--", path,
@@ -1390,8 +1463,16 @@ class GitManager:
             batch = paths[offset : offset + 100]
             await self._run_git("rm", "--cached", "-f", "-q", "--", *batch)
 
-    async def _protect_sops_plaintext_secrets(self) -> None:
+    async def _protect_sops_plaintext_secrets(
+        self, *, skip_unencryptable: bool = False
+    ) -> None:
         """Encrypt configured secrets and make sure their plaintext stays out.
+
+        Args:
+            skip_unencryptable: Leave a secret that SOPS refuses to encrypt,
+                such as one holding a value that would change, at its last
+                encrypted state instead of refusing the whole operation. Its
+                plaintext stays ignored either way. Only for commits.
 
         Order matters: tracked plaintext secrets are refused before anything
         is written, so a refused commit leaves no sidecar or .gitignore change
@@ -1410,7 +1491,21 @@ class GitManager:
         if tracked:
             raise TrackedPlaintextSecretError(tracked)
 
-        plain_paths = await self._encrypt_plain_secrets()
+        try:
+            await self._protect_untracked_plaintext_secrets(skip_unencryptable)
+        except TrackedPlaintextSecretError:
+            raise
+        except SecretsError as err:
+            self._record_secrets_failure("encrypt", str(err))
+            raise
+
+    async def _protect_untracked_plaintext_secrets(
+        self, skip_unencryptable: bool
+    ) -> None:
+        """Do the work of _protect_sops_plaintext_secrets() after its checks."""
+        plain_paths = await self._encrypt_plain_secrets(
+            skip_unencryptable=skip_unencryptable
+        )
 
         unignored = [
             path for path in plain_paths if not await self._is_path_ignored(path)
@@ -1443,8 +1538,13 @@ class GitManager:
                 "(a pattern starting with '!')."
             )
 
-    async def _encrypt_plain_secrets(self) -> list[str]:
+    async def _encrypt_plain_secrets(
+        self, *, skip_unencryptable: bool = False
+    ) -> list[str]:
         """Encrypt changed plain secrets and return every plain secret path.
+
+        With ``skip_unencryptable``, a secret SOPS refuses to encrypt keeps
+        its last sidecar and is reported as a failure instead of raising.
 
         A secret whose sidecar Git ignores, such as one inside an ignored
         custom_components/ directory, is not encrypted: its sidecar could
@@ -1470,9 +1570,21 @@ class GitManager:
                     os.path.isfile, os.path.join(self._repo_path, enc_rel)
                 ) or not await self._is_path_ignored(enc_rel):
                     to_encrypt.append(path)
-            await self._sops_manager.sync_secrets_to_encrypted(to_encrypt)
+            skipped: list[SopsError] | None = [] if skip_unencryptable else None
+            await self._sops_manager.sync_secrets_to_encrypted(
+                to_encrypt, skipped=skipped
+            )
         except (SopsError, OSError) as err:
             raise SecretsError(f"Could not encrypt secrets: {err}") from err
+        if skipped:
+            self._record_secrets_failure(
+                "encrypt",
+                "Could not encrypt secrets; they keep their last encrypted "
+                "version until this is fixed: "
+                + "; ".join(str(err) for err in skipped),
+            )
+        else:
+            self._record_secrets_failure("encrypt", None)
         return plain_paths
 
     async def _find_age_keys(self, *where: str) -> list[str]:
@@ -1612,6 +1724,45 @@ class GitManager:
             + ". Commit again to encrypt them, or check .gitignore for a "
             "rule that re-includes them."
         )
+
+    async def has_unsynced_secrets(self) -> bool:
+        """Return whether a secret changed that the next commit would encrypt.
+
+        A secret whose encrypted copy Git ignores and that has none yet is
+        never encrypted (see _encrypt_plain_secrets()), so it does not count;
+        otherwise the periodic check would commit for it again and again.
+        Without SOPS this is always False.
+        """
+        if self._sops_manager is None:
+            return False
+        for path in await self._sops_manager.unsynced_secrets():
+            enc_rel = self._sops_manager.get_encrypted_relative_path(path)
+            if await asyncio.to_thread(
+                os.path.isfile, os.path.join(self._repo_path, enc_rel)
+            ) or not await self._is_path_ignored(enc_rel):
+                return True
+        return False
+
+    async def adopt_encrypted_secrets(self) -> None:
+        """Decrypt sidecars that are newer than or missing from the plaintext.
+
+        Run once when the entry is set up, so a fresh clone or a new
+        instance gets its plaintext secrets back without waiting for the
+        next commit. Nothing that exists is overwritten unless it is still
+        the version that was last in sync. Without SOPS this does nothing.
+
+        Raises:
+            SecretsError: If a sidecar cannot be decrypted.
+        """
+        if self._sops_manager is None:
+            return
+        await self.assert_repository_layout_safe()
+        try:
+            await self._sops_manager.adopt_changed_sidecars()
+        except (SopsError, OSError) as err:
+            message = f"Could not decrypt secrets: {err}"
+            self._record_secrets_failure("decrypt", message)
+            raise SecretsError(message) from err
 
     async def commit_protected_secrets(
         self,
@@ -1858,9 +2009,15 @@ class GitManager:
                     + ". It was rolled back so neither change is lost; "
                     "resolve the conflict before syncing again."
                 )
-            await self._sops_manager.sync_encrypted_to_secrets(
-                selected, merged.written
-            )
+            try:
+                await self._sops_manager.sync_encrypted_to_secrets(
+                    selected, merged.written
+                )
+            except SopsError as err:
+                message = f"Could not decrypt secrets: {err}"
+                self._record_secrets_failure("decrypt", message)
+                raise IncomingSecretsError(message) from err
+            self._record_secrets_failure("decrypt", None)
             changed = await asyncio.to_thread(
                 self._plain_secrets_changed_by_git, merged
             )
@@ -1963,7 +2120,9 @@ class GitManager:
             SecretsError: If SOPS fails or a plaintext secret would be staged.
         """
         await self.assert_repository_layout_safe()
-        await self._protect_sops_plaintext_secrets()
+        # A secret SOPS refuses keeps its last sidecar instead of holding back
+        # every other change; the coordinator raises a repair for it.
+        await self._protect_sops_plaintext_secrets(skip_unencryptable=True)
 
         # Check for changes
         porcelain = await self._run_git("status", "--porcelain")
@@ -2497,6 +2656,8 @@ class GitManager:
                 if path.strip()
             )
 
+        if self._sops_manager is not None:
+            self._record_secrets_failure("decrypt", None)
         _LOGGER.info("Pulled %d commit(s) from origin/%s", pulled, branch)
         return PullResult(
             commits_pulled=pulled,

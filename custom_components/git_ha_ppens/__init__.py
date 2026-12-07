@@ -114,7 +114,9 @@ from .sops_manager import SopsError
 from .tracked_secrets import (
     async_create_sops_manager,
     create_tracked_secrets_issue_from_error,
+    delete_sops_failed_issue,
     delete_tracked_secrets_issue,
+    sync_sops_failed_issue,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -356,6 +358,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     sops_manager = await async_create_sops_manager(hass, data)
     if sops_manager is None:
         delete_tracked_secrets_issue(hass, entry.entry_id)
+        delete_sops_failed_issue(hass, entry.entry_id)
     git_manager = GitManager(
         repo_path,
         git_user,
@@ -610,10 +613,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
         )
 
+    if git_manager.sops_enabled:
+        # Same as for signing: one place covers every path that encrypts or
+        # decrypts. Entries without SOPS never register this listener.
+        entry.async_on_unload(
+            coordinator.async_add_listener(
+                lambda: sync_sops_failed_issue(hass, entry.entry_id, git_manager)
+            )
+        )
+
     await coordinator.async_load_stored_timestamps()
     if initial_push_succeeded:
         await coordinator.async_record_push_time()
     await coordinator.async_config_entry_first_refresh()
+    if git_manager.sops_enabled:
+        # A fresh clone or a new instance has sidecars but no plaintext yet.
+        # In the background, so a slow sops never delays the setup.
+        entry.async_create_background_task(
+            hass,
+            coordinator.async_adopt_encrypted_secrets(),
+            name=f"{DOMAIN}_adopt_encrypted_secrets_{entry.entry_id}",
+        )
 
     try:
         if not await git_manager.is_index_lock_present():
@@ -790,6 +810,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     delete_large_git_garbage_issue(hass, entry.entry_id)
     delete_commit_signing_issue(hass, entry.entry_id)
     delete_tracked_secrets_issue(hass, entry.entry_id)
+    delete_sops_failed_issue(hass, entry.entry_id)
 
 
 async def _async_apply_gitignore(

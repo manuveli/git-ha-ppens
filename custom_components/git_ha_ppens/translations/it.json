@@ -243,7 +243,8 @@
       "sops_download_unusable": "sops è stato scaricato, ma qui non può essere usato, quindi la crittografia non lo troverebbe. Il log indica il motivo, per esempio una cartella `.storage` montata con noexec.",
       "sops_existing_sidecars_need_key": "Il repository contiene già file dei segreti cifrati. Inserisci la chiave segreta age per cui sono stati cifrati; una nuova chiave non può decifrarli.",
       "sops_key_cannot_decrypt": "Questa chiave age non può decifrare i file dei segreti cifrati nel repository. Inserisci la chiave per cui sono stati cifrati.",
-      "sops_settings_changed": "Nel frattempo le impostazioni SOPS sono state modificate, quindi non è stato salvato nulla. Controlla le impostazioni e salva di nuovo."
+      "sops_settings_changed": "Nel frattempo le impostazioni SOPS sono state modificate, quindi non è stato salvato nulla. Controlla le impostazioni e salva di nuovo.",
+      "sops_value_would_change": "SOPS non può cifrare tutti i segreti: {details}. Correggi il valore nel file e salva di nuovo; non è stato modificato nulla."
     },
     "abort": {
       "restore_preview_missing": "L’anteprima è scaduta. Riavvia il ripristino.",
@@ -458,6 +459,10 @@
           "no_tracked_secrets": "Nessun file di segreti in chiaro è più tracciato."
         }
       }
+    },
+    "sops_failed": {
+      "title": "Impossibile cifrare o decifrare i segreti",
+      "description": "La cifratura SOPS è attiva, ma non è riuscita per alcuni file di segreti.\n\nErrore: `{error}`\n\n- Se un segreto non è stato **cifrato**, le altre modifiche alla configurazione vengono comunque committate. Il file di segreti mantiene la sua ultima versione cifrata finché il problema non viene risolto, quindi le sue modifiche non sono ancora salvate. Metti tra virgolette i valori che cambierebbero (date, orari, `yes`/`off`, `400.0`) o rimuovi tag non supportati come `!include`.\n- Se i segreti scaricati dal remoto non sono stati **decifrati**, il pull è stato annullato e i pull automatici attendono che il remoto cambi. Di solito la chiave age è stata cambiata su un'altra istanza: inserisci la nuova chiave in **Impostazioni → Dispositivi e servizi → git-ha-ppens → Configura → Cifratura dei segreti (SOPS)**.\n\nQuesta riparazione scompare non appena cifratura e decifratura funzionano di nuovo."
     }
   },
   "services": {

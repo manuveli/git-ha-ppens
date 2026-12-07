@@ -523,6 +523,22 @@ class GitHaPpensOptionsFlow(OptionsFlow):
         sops_manager = await self._async_new_sops_manager(values, secret_key)
         return await sops_manager.check_sidecars()
 
+    async def _async_find_unencryptable_secret(
+        self, values: dict[str, Any]
+    ) -> str | None:
+        """Return why a configured secret cannot be encrypted, or None."""
+        sops_manager = await self._async_new_sops_manager(
+            values, values[CONF_SOPS_AGE_KEY]
+        )
+        try:
+            problem = await sops_manager.find_unencryptable_secret()
+        except SopsError as err:
+            problem = str(err)
+        if problem is None:
+            return None
+        _LOGGER.warning("SOPS cannot encrypt a secret file: %s", problem)
+        return " ".join(problem.split()).replace("`", "'")
+
     async def _async_enable_sops(
         self,
         values: dict[str, Any],
@@ -535,6 +551,15 @@ class GitHaPpensOptionsFlow(OptionsFlow):
         the key they were encrypted for. A secret file that differs from its
         sidecar replaces it on the next commit, so that is confirmed first.
         """
+        # A value SOPS would change keeps its secret out of every later
+        # commit, so it is refused here, where it can be fixed right away.
+        problem = await self._async_find_unencryptable_secret(values)
+        if problem is not None:
+            return self._async_show_sops_form(
+                {"base": "sops_value_would_change"},
+                user_input,
+                {"details": problem},
+            )
         if check is None:
             check = await self._async_check_sidecars(
                 values, values[CONF_SOPS_AGE_KEY]
@@ -697,6 +722,7 @@ class GitHaPpensOptionsFlow(OptionsFlow):
         self,
         errors: dict[str, str] | None = None,
         user_input: dict[str, Any] | None = None,
+        placeholders: dict[str, str] | None = None,
     ) -> ConfigFlowResult:
         """Show the SOPS settings; the age key field always starts empty."""
         current = self._config_entry.data
@@ -743,6 +769,7 @@ class GitHaPpensOptionsFlow(OptionsFlow):
                 }
             ),
             errors=errors or {},
+            description_placeholders={"details": "", **(placeholders or {})},
         )
 
     def _sops_storage_dir(self) -> Path:

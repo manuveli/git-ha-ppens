@@ -159,6 +159,7 @@ REPAIR_PUSH_REJECTED: Final = "push_rejected"
 REPAIR_LARGE_GIT_GARBAGE: Final = "large_git_garbage"
 REPAIR_COMMIT_SIGNING_FAILED: Final = "commit_signing_failed"
 REPAIR_TRACKED_PLAINTEXT_SECRET: Final = "tracked_plaintext_secret"
+REPAIR_SOPS_FAILED: Final = "sops_failed"
 
 # Reasons why a remote rejected a push. Each reason has its own repair
 # translation: f"{REPAIR_PUSH_REJECTED}_{reason}".
@@ -202,6 +203,11 @@ def commit_signing_failed_issue_id(entry_id: str) -> str:
 def tracked_plaintext_secret_issue_id(entry_id: str) -> str:
     """Return the entry-specific issue ID for a tracked plaintext secret."""
     return f"{REPAIR_TRACKED_PLAINTEXT_SECRET}_{entry_id}"
+
+
+def sops_failed_issue_id(entry_id: str) -> str:
+    """Return the entry-specific issue ID for secrets SOPS could not sync."""
+    return f"{REPAIR_SOPS_FAILED}_{entry_id}"
 
 
 def is_local_network_host(host: str) -> bool:
