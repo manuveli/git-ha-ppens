@@ -64,6 +64,10 @@ from .repository_layout import (
     async_ensure_repository_layout_safe,
     create_repository_layout_issue_from_error,
 )
+from .tracked_secrets import (
+    async_sync_tracked_secrets_issue,
+    create_tracked_secrets_issue_from_error,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -460,6 +464,9 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
             create_push_rejected_issue_from_error(
                 self.hass, self._entry_id, "push", err
             )
+            create_tracked_secrets_issue_from_error(
+                self.hass, self._entry_id, err
+            )
             self.hass.bus.async_fire(
                 EVENT_ERROR, {"operation": "push", "error": str(err)}
             )
@@ -531,6 +538,9 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
             )
             create_push_rejected_issue_from_error(
                 self.hass, self._entry_id, "push", err
+            )
+            create_tracked_secrets_issue_from_error(
+                self.hass, self._entry_id, err
             )
             if isinstance(err, IndexLockError) and err.requires_repair:
                 create_stale_index_lock_issue(
@@ -686,6 +696,9 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
                         create_push_rejected_issue_from_error(
                             self.hass, self._entry_id, "restore_push", err
                         )
+                        create_tracked_secrets_issue_from_error(
+                            self.hass, self._entry_id, err
+                        )
                         push_error = str(err)
         except RestoreValidationError as err:
             self.hass.bus.async_fire(
@@ -757,6 +770,11 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
             status = await self.git_manager.get_status()
         except GitError as err:
             raise UpdateFailed(f"Error fetching git status: {err}") from err
+
+        if self.git_manager.sops_enabled:
+            await async_sync_tracked_secrets_issue(
+                self.hass, self._entry_id, self.git_manager
+            )
 
         auto_push_attempted = False
 
@@ -840,6 +858,9 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
                             )
                             create_push_rejected_issue_from_error(
                                 self.hass, self._entry_id, "auto_push", err
+                            )
+                            create_tracked_secrets_issue_from_error(
+                                self.hass, self._entry_id, err
                             )
                             _LOGGER.warning(
                                 "Auto-push after divergent pull failed: %s",
@@ -982,6 +1003,9 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
                 )
                 create_push_rejected_issue_from_error(
                     self.hass, self._entry_id, "auto_push", err
+                )
+                create_tracked_secrets_issue_from_error(
+                    self.hass, self._entry_id, err
                 )
                 _LOGGER.warning("Auto-push of committed history failed: %s", err)
                 self.hass.bus.async_fire(

@@ -385,6 +385,29 @@
     "commit_signing_failed": {
       "title": "Commits können nicht signiert werden",
       "description": "Die Commit-Signierung ist aktiv, aber ein Commit konnte nicht signiert werden. Bei aktiver Signierung erstellt git-ha-ppens nie unsignierte Commits; Konfigurationsänderungen bleiben daher uncommittet im Arbeitsverzeichnis, bis das Problem behoben ist.\n\nFehler: `{error}`\n\n1. Prüfe, ob der Signierschlüssel unter dem konfigurierten Pfad existiert, für Home Assistant lesbar ist und keine Passphrase hat.\n2. Korrigiere den Schlüssel unter **Einstellungen → Geräte & Dienste → git-ha-ppens → Konfigurieren → Commit-Signierung** oder schalte die Signierung dort aus.\n3. Dieser Hinweis verschwindet nach dem nächsten erfolgreich signierten Commit."
+    },
+    "tracked_plaintext_secret": {
+      "title": "Klartext-Secrets werden von Git verfolgt",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Klartext-Secrets nicht mehr verfolgen",
+            "description": "Die SOPS-Verschlüsselung ist aktiv, aber Git verfolgt diese Secret-Dateien noch im Klartext: `{paths}`. Bis sie nicht mehr verfolgt werden, wird nichts committet oder gepullt.\n\nDiese Reparatur entfernt sie aus dem Git-Index und committet alle ausstehenden Änderungen zusammen mit ihren verschlüsselten Kopien.\n\n- Die Dateien bleiben auf diesem Gerät erhalten.\n- Andere Klone dieses Repositorys löschen diese Dateien beim nächsten Pull, außer sie verwenden diese Version von git-ha-ppens mit aktivem SOPS. Sichere die Dateien dort vorher.\n- Die alten Werte bleiben in der Git-Historie. Ändere diese Secrets (Passwörter, Tokens, Schlüssel) überall, wo sie verwendet werden.",
+            "data": {
+              "confirm_untrack_secrets": "Ich verstehe, dass die alten Werte in der Git-Historie bleiben und andere Klone diese Dateien löschen können"
+            }
+          }
+        },
+        "error": {
+          "confirm_required": "Bestätige vor dem Fortfahren die Folgen.",
+          "untrack_failed": "Die Dateien konnten nicht aus dem Index entfernt werden oder der Commit ist fehlgeschlagen. Prüfe die Home-Assistant-Logs und versuche es erneut."
+        },
+        "abort": {
+          "integration_not_loaded": "git-ha-ppens ist für diesen Eintrag nicht geladen. Lade die Integration neu und versuche es erneut.",
+          "sops_disabled": "Die SOPS-Verschlüsselung ist für diesen Eintrag nicht mehr aktiv.",
+          "no_tracked_secrets": "Es werden keine Klartext-Secret-Dateien mehr verfolgt."
+        }
+      }
     }
   },
   "services": {

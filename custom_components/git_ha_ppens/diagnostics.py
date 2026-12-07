@@ -18,6 +18,7 @@ from .const import (
     CONF_REMOTE_URL,
     CONF_REPO_PATH,
     CONF_SIGNING_KEY_PATH,
+    CONF_SOPS_AGE_KEY,
     CONF_SSH_KEY_PATH,
     DEFAULT_COMMIT_SIGNING,
     DOMAIN,
@@ -184,5 +185,7 @@ def _redact_config(config: dict[str, Any]) -> dict[str, Any]:
         redacted[CONF_SSH_KEY_PATH] = "**REDACTED**"
     if redacted.get(CONF_SIGNING_KEY_PATH):
         redacted[CONF_SIGNING_KEY_PATH] = "**REDACTED**"
+    if redacted.get(CONF_SOPS_AGE_KEY):
+        redacted[CONF_SOPS_AGE_KEY] = "**REDACTED**"
 
     return redacted

@@ -365,6 +365,29 @@
     "commit_signing_failed": {
       "title": "Commit'ler imzalanamıyor",
       "description": "Commit imzalama açık, ancak bir commit imzalanamadı. İmzalama açıkken git-ha-ppens asla imzasız commit oluşturmaz; bu nedenle yapılandırma değişiklikleri sorun giderilene kadar commit'lenmeden çalışma dizininde kalır.\n\nHata: `{error}`\n\n1. İmzalama anahtarının yapılandırılan yolda bulunduğunu, Home Assistant tarafından okunabildiğini ve parolası olmadığını kontrol edin.\n2. Anahtarı **Ayarlar → Cihazlar ve hizmetler → git-ha-ppens → Yapılandır → Commit imzalama** altında düzeltin veya imzalamayı orada kapatın.\n3. Bu onarım, bir sonraki başarıyla imzalanmış commit'ten sonra kaybolacaktır."
+    },
+    "tracked_plaintext_secret": {
+      "title": "Düz metin gizli bilgiler Git tarafından izleniyor",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Düz metin gizli bilgileri izlemeyi bırak",
+            "description": "SOPS şifrelemesi açık, ancak Git bu gizli bilgi dosyalarını hâlâ düz metin olarak izliyor: `{paths}`. Bu dosyalar izlendiği sürece hiçbir şey commit'lenmez veya pull edilmez.\n\nBu onarımı göndermek dosyaları Git dizininden kaldırır ve bekleyen tüm değişiklikleri şifrelenmiş kopyalarıyla birlikte commit'ler.\n\n- Dosyalar bu makinede kalır.\n- Bu deponun diğer klonları, SOPS açıkken git-ha-ppens'in bu sürümünü çalıştırmadıkları sürece bu dosyaları bir sonraki pull işleminde siler. Önce oradaki dosyaları yedekleyin.\n- Eski değerler Git geçmişinde kalır. Bu gizli bilgileri (parolalar, token'lar, anahtarlar) kullanıldıkları her yerde değiştirin.",
+            "data": {
+              "confirm_untrack_secrets": "Eski değerlerin Git geçmişinde kaldığını ve diğer klonların bu dosyaları silebileceğini anlıyorum"
+            }
+          }
+        },
+        "error": {
+          "confirm_required": "Devam etmeden önce sonuçları onaylayın.",
+          "untrack_failed": "Dosyaların izlenmesi bırakılamadı veya commit başarısız oldu. Home Assistant günlüklerini inceleyin ve tekrar deneyin."
+        },
+        "abort": {
+          "integration_not_loaded": "git-ha-ppens bu girdi için yüklü değil. Entegrasyonu yeniden yükleyin ve tekrar deneyin.",
+          "sops_disabled": "SOPS şifrelemesi bu girdi için artık açık değil.",
+          "no_tracked_secrets": "Artık hiçbir düz metin gizli bilgi dosyası izlenmiyor."
+        }
+      }
     }
   },
   "services": {
