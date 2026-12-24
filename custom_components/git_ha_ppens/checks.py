@@ -23,8 +23,6 @@ _NOTIFICATION_ID = f"{DOMAIN}_pre_deploy_check_failed"
 async def async_run_pre_deploy_check(
     hass: HomeAssistant,
     repo_path: str,
-    *,
-    allow_other_repository: bool = False,
 ) -> list[str]:
     """Run the Home Assistant config check.
 
@@ -34,8 +32,9 @@ async def async_run_pre_deploy_check(
 
     Returns:
         A list of error messages. An empty list means the configuration is
-        valid, or a snapshot restore targets a separate repository.
-        An unavailable checker is a validation failure.
+        valid or the repository is outside the Home Assistant configuration
+        directory. An unavailable checker for the configuration directory is a
+        validation failure.
     """
     # The HA config check validates hass.config.config_dir. It only makes sense
     # for the Home Assistant configuration directory.
@@ -44,9 +43,7 @@ async def async_run_pre_deploy_check(
             _same_directory, repo_path, hass.config.config_dir
         )
         if not paths_match:
-            if allow_other_repository:
-                return []
-            return ["The repository is outside the Home Assistant configuration directory."]
+            return []
 
         # Imported lazily so the integration loads even on HA cores where the
         # helper signature differs.

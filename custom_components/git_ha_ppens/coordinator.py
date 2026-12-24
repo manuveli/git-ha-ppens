@@ -493,7 +493,6 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
             return await async_run_pre_deploy_check(
                 self.hass,
                 self.git_manager.repo_path,
-                allow_other_repository=True,
             )
 
         return _validate

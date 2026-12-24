@@ -119,22 +119,13 @@ class RemoteSyncTests(unittest.IsolatedAsyncioTestCase):
                 await async_run_pre_deploy_check(self.hass, self.manager.repo_path), []
             )
 
-    async def test_checker_rejects_malformed_results_and_other_paths(self):
+    async def test_checker_rejects_malformed_results(self):
         with patch(CHECKER, return_value=None):
             self.assertTrue(
                 await async_run_pre_deploy_check(self.hass, self.manager.repo_path)
             )
-        other_repo = self.manager.repo_path + "/other"
-        self.assertTrue(await async_run_pre_deploy_check(self.hass, other_repo))
-        self.assertEqual(
-            await async_run_pre_deploy_check(
-                self.hass, other_repo, allow_other_repository=True
-            ),
-            [],
-        )
 
-
-    async def test_unavailable_checker_rolls_back_a_real_pull(self):
+    async def test_unavailable_checker_rolls_back_only_the_config_repository(self):
         def git(repo, *args):
             return subprocess.run(
                 ["git", "-C", str(repo), "-c", "user.name=Test",
@@ -171,6 +162,19 @@ class RemoteSyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.manager.get_head_sha(), original_head)
         self.assertEqual((local / "configuration.yaml").read_text(), "default_config:\n")
         self.assertEqual(await asyncio.to_thread(git, local, "status", "--porcelain"), "")
+
+
+        # The same checkout can be managed as a separate repository. The HA
+        # validator does not apply when it would be checking a different folder.
+        self.hass = HomeAssistant(str(local.parent))
+        coordinator = self.coordinator(pre_deploy_check=True)
+        with patch(
+            CHECKER, side_effect=RuntimeError("test checker unavailable")
+        ) as checker:
+            result = await self.manager.pull(validate=coordinator.pre_deploy_validator())
+        checker.assert_not_called()
+        self.assertEqual(result.commits_pulled, 1)
+        self.assertEqual((local / "configuration.yaml").read_text(), "homeassistant:\n")
 
 
 class WebhookTests(unittest.IsolatedAsyncioTestCase):
