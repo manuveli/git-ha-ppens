@@ -50,6 +50,7 @@ from .const import (
     CONF_GITIGNORE_CONTENT,
     CONF_GITIGNORE_CUSTOM,
     CONF_PRE_DEPLOY_CHECK,
+    CONF_REMOTE_POLLING,
     CONF_REMOTE_URL,
     CONF_REPO_PATH,
     CONF_RESTORE_CONFIRM,
@@ -63,6 +64,7 @@ from .const import (
     CONF_SOPS_ENABLED,
     CONF_SOPS_SECRETS_FILES,
     CONF_SSH_KEY_PATH,
+    CONF_WEBHOOK_SECRET,
     DEFAULT_AUTO_GC,
     DEFAULT_AUTO_GC_INTERVAL_DAYS,
     DEFAULT_COMMIT_INTERVAL,
@@ -90,6 +92,7 @@ from .git_manager import (
     RestoreValidationError,
     StaleRestorePreviewError,
 )
+from .git_webhook import is_valid_webhook_secret, webhook_path
 from .sops_download import (
     SopsChecksumMismatchError,
     SopsDownloadError,
@@ -290,6 +293,7 @@ class GitHaPpensConfigFlow(ConfigFlow, domain=DOMAIN):
                         CONF_SCAN_INTERVAL,
                         default=DEFAULT_SCAN_INTERVAL,
                     ): vol.All(int, vol.Range(min=10, max=3600)),
+                    vol.Required(CONF_REMOTE_POLLING, default=True): bool,
                     vol.Required(
                         CONF_FETCH_INTERVAL,
                         default=DEFAULT_FETCH_INTERVAL,
@@ -1336,6 +1340,11 @@ class GitHaPpensOptionsFlow(OptionsFlow):
         errors: dict[str, str] = {}
         if user_input is not None:
             errors = _validate_remote_settings(user_input)
+            secret = user_input.get(CONF_WEBHOOK_SECRET, "")
+            if secret and not is_valid_webhook_secret(secret):
+                errors[CONF_WEBHOOK_SECRET] = "invalid_webhook_secret"
+            elif secret and not user_input.get(CONF_REMOTE_URL, "").strip():
+                errors[CONF_WEBHOOK_SECRET] = "webhook_requires_remote"
             if not errors:
                 normalized = _normalize_remote_settings(user_input)
                 # Merge options with existing data
@@ -1345,12 +1354,19 @@ class GitHaPpensOptionsFlow(OptionsFlow):
                 self.hass.config_entries.async_update_entry(
                     self._config_entry, data=new_data
                 )
-                return self.async_create_entry(title="", data=normalized)
+                options = {
+                    key: value for key, value in normalized.items()
+                    if key != CONF_WEBHOOK_SECRET
+                }
+                return self.async_create_entry(title="", data=options)
 
         current = self._config_entry.data
 
         return self.async_show_form(
             step_id="general",
+            description_placeholders={
+                "webhook_path": webhook_path(self._config_entry.entry_id)
+            },
             data_schema=vol.Schema(
                 {
                     vol.Required(
@@ -1389,6 +1405,16 @@ class GitHaPpensOptionsFlow(OptionsFlow):
                             CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL
                         ),
                     ): vol.All(int, vol.Range(min=10, max=3600)),
+                    vol.Required(
+                        CONF_REMOTE_POLLING,
+                        default=current.get(CONF_REMOTE_POLLING, True),
+                    ): bool,
+                    vol.Optional(
+                        CONF_WEBHOOK_SECRET,
+                        default=current.get(CONF_WEBHOOK_SECRET, ""),
+                    ): TextSelector(
+                        TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                    ),
                     vol.Required(
                         CONF_FETCH_INTERVAL,
                         default=current.get(

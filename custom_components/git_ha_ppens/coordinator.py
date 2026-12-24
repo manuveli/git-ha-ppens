@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -113,6 +113,7 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
         auto_push: bool = False,
         auto_gc: bool = DEFAULT_AUTO_GC,
         auto_gc_interval_days: int = DEFAULT_AUTO_GC_INTERVAL_DAYS,
+        remote_polling: bool = True,
     ) -> None:
         """Initialize the coordinator."""
         super().__init__(
@@ -132,6 +133,8 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
         self._auto_gc_interval = timedelta(days=auto_gc_interval_days)
         self._remote_configured = remote_configured
         self._fetch_interval = fetch_interval
+        self._remote_polling = remote_polling
+        self._pending_webhook_ref: str | None = None
         self._pre_deploy_check = pre_deploy_check
         self._ai_commit_enabled = ai_commit_enabled
         self._ai_agent_id = ai_agent_id
@@ -490,7 +493,7 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
             return await async_run_pre_deploy_check(
                 self.hass,
                 self.git_manager.repo_path,
-                fail_open=False,
+                allow_other_repository=True,
             )
 
         return _validate
@@ -884,14 +887,30 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
             push_error=push_error,
         )
 
+    @callback
+    def async_queue_webhook_refresh(self, ref: str) -> bool:
+        """Queue one refresh for a push to the checked-out branch."""
+        if self.data is None or ref != f"refs/heads/{self.data.branch}":
+            return False
+        if self._pending_webhook_ref == ref:
+            return False
+        self._pending_webhook_ref = ref
+        return True
+
     async def _async_update_data(self) -> GitStatus:
         """Fetch git status from the repository."""
-        # Fetch from remote if enough time has passed
-        if self._remote_configured:
+        webhook_ref = self._pending_webhook_ref
+        self._pending_webhook_ref = None
+        webhook_fetched = False
+        if self._remote_configured and self._remote_polling and webhook_ref is None:
             await self._maybe_fetch()
 
         try:
             status = await self.git_manager.get_status()
+            if self._remote_configured and webhook_ref == f"refs/heads/{status.branch}":
+                webhook_fetched = await self._maybe_fetch(force=True)
+                if webhook_fetched:
+                    status = await self.git_manager.get_status()
         except GitError as err:
             raise UpdateFailed(f"Error fetching git status: {err}") from err
 
@@ -901,11 +920,16 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
             )
             await self._async_refresh_sops_status(self.git_manager.sops_manager)
 
+        if webhook_ref is not None and not webhook_fetched:
+            return status
+        if not self._remote_polling and not webhook_fetched:
+            return status
+
         auto_push_attempted = False
 
         # Auto-pull if enabled and remote has new commits
         if self._auto_pull and self._remote_configured and status.behind > 0:
-            if self.git_lock.locked():
+            if not webhook_fetched and self.git_lock.locked():
                 _LOGGER.debug("Skipping auto-pull: another git operation in progress")
                 return status
 
@@ -915,22 +939,27 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
                 _LOGGER.debug("Skipping auto-pull during SOPS failure backoff")
                 return status
 
-            # Skip remote commits already blocked by a failed pre-deploy check
-            # until the remote advances, to avoid re-running the heavy check
-            # (and re-notifying) on every poll.
-            upstream_sha = await self.git_manager.get_upstream_sha()
-            if (
-                self._blocked_remote_sha is not None
-                and upstream_sha == self._blocked_remote_sha
-            ):
-                _LOGGER.debug(
-                    "Skipping auto-pull: remote %s previously blocked by "
-                    "pre-deploy check",
-                    upstream_sha[:8],
-                )
-                return status
-
             async with self.git_lock:
+                if webhook_fetched:
+                    status = await self.git_manager.get_status()
+                    if webhook_ref != f"refs/heads/{status.branch}" or status.behind <= 0:
+                        return status
+
+                # Skip remote commits already blocked by a failed pre-deploy check
+                # until the remote advances, to avoid re-running the heavy check
+                # (and re-notifying) on every poll.
+                upstream_sha = await self.git_manager.get_upstream_sha()
+                if (
+                    self._blocked_remote_sha is not None
+                    and upstream_sha == self._blocked_remote_sha
+                ):
+                    _LOGGER.debug(
+                        "Skipping auto-pull: remote %s previously blocked by "
+                        "pre-deploy check",
+                        upstream_sha[:8],
+                    )
+                    return status
+
                 try:
                     await async_ensure_repository_layout_safe(
                         self.hass, self._entry_id, self.git_manager
@@ -1062,7 +1091,7 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
 
         return await self._maybe_auto_push_committed_history(
             status,
-            skip=auto_push_attempted,
+            skip=auto_push_attempted or webhook_fetched,
         )
 
     async def _maybe_auto_push_committed_history(
@@ -1171,18 +1200,18 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
             except GitError:
                 return refreshed
 
-    async def _maybe_fetch(self) -> None:
-        """Fetch from remote if the fetch interval has elapsed."""
+    async def _maybe_fetch(self, *, force: bool = False) -> bool:
+        """Fetch when due or explicitly requested. Return whether it succeeded."""
         now = datetime.now(tz=timezone.utc)
 
-        if self._last_fetch_time is not None:
+        if not force and self._last_fetch_time is not None:
             elapsed = (now - self._last_fetch_time).total_seconds()
             if elapsed < self._fetch_interval:
-                return
+                return False
 
-        if self.git_lock.locked():
+        if not force and self.git_lock.locked():
             _LOGGER.debug("Skipping fetch: another git operation in progress")
-            return
+            return False
 
         async with self.git_lock:
             try:
@@ -1196,6 +1225,7 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
                     {"auto": True},
                 )
                 _LOGGER.debug("Auto-fetch completed")
+                return True
             except GitError as err:
                 create_remote_authentication_issue_from_error(
                     self.hass, self._entry_id, "auto_fetch", err
@@ -1207,3 +1237,4 @@ class GitHaPpensCoordinator(DataUpdateCoordinator[GitStatus]):
                     EVENT_ERROR,
                     {"operation": "auto_fetch", "error": str(err)},
                 )
+                return False

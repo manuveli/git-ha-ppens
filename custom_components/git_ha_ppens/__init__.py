@@ -49,12 +49,14 @@ from .const import (
     CONF_GITIGNORE_CUSTOM,
     CONF_GITIGNORE_INITIALIZED,
     CONF_PRE_DEPLOY_CHECK,
+    CONF_REMOTE_POLLING,
     CONF_REMOTE_URL,
     CONF_REPO_PATH,
     CONF_SCAN_INTERVAL,
     CONF_SIGNING_KEY_PATH,
     CONF_SOPS_ENABLED,
     CONF_SSH_KEY_PATH,
+    CONF_WEBHOOK_SECRET,
     CORE_BACKUP_GITIGNORE_ENTRIES,
     DEFAULT_AUTO_GC,
     DEFAULT_AUTO_GC_INTERVAL_DAYS,
@@ -94,6 +96,7 @@ from .git_manager import (
     SecretsError,
     UnsafeRepositoryLayoutError,
 )
+from .git_webhook import async_register_git_webhook, is_valid_webhook_secret
 from .index_lock import (
     create_stale_index_lock_issue,
     delete_stale_index_lock_issue,
@@ -344,6 +347,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     data = entry.data
     repo_path = data[CONF_REPO_PATH]
+    remote_polling = data.get(CONF_REMOTE_POLLING, True)
+    webhook_secret = data.get(CONF_WEBHOOK_SECRET, "")
+    if not isinstance(remote_polling, bool):
+        raise ConfigEntryError("Remote polling must be enabled or disabled.")
+    if webhook_secret != "" and (
+        not is_valid_webhook_secret(webhook_secret) or not data.get(CONF_REMOTE_URL)
+    ):
+        raise ConfigEntryError(
+            "Invalid Git webhook settings. Check the integration options."
+        )
     git_user = data.get(CONF_GIT_USER, "")
     git_email = data.get(CONF_GIT_EMAIL, "")
 
@@ -495,7 +508,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
             remote_url = ""  # Prevent push attempts
 
-    if remote_url:
+    if remote_url and remote_polling:
         # A new repository must commit on the branch the remote already uses,
         # otherwise the initial push creates a separate "main" branch (#92).
         # Repositories with commits are left on their branch.
@@ -529,6 +542,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         auto_push=auto_push,
         remote_configured=bool(remote_url),
         fetch_interval=fetch_interval,
+        remote_polling=remote_polling,
         pre_deploy_check=pre_deploy_check,
         ai_commit_enabled=data.get(CONF_AI_COMMIT_MESSAGES, False),
         ai_agent_id=data.get(CONF_AI_AGENT_ID, ""),
@@ -545,7 +559,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if commit_info:
                 _LOGGER.info("Created initial commit: %s", commit_info.hash_short)
                 # Auto-push initial commit if remote is configured
-                if remote_url and auto_push:
+                if remote_url and auto_push and remote_polling:
                     try:
                         commits_pushed = await git_manager.push(
                             validate=coordinator.pre_deploy_validator()
@@ -750,6 +764,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
     except GitError:
         pass
+
+    if webhook_secret and coordinator.remote_configured:
+        async_register_git_webhook(hass, entry, coordinator, webhook_secret)
 
     # Listen for options updates
     entry.async_on_unload(entry.add_update_listener(_async_update_options))

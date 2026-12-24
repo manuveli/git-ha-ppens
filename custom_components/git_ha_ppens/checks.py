@@ -24,7 +24,7 @@ async def async_run_pre_deploy_check(
     hass: HomeAssistant,
     repo_path: str,
     *,
-    fail_open: bool = True,
+    allow_other_repository: bool = False,
 ) -> list[str]:
     """Run the Home Assistant config check.
 
@@ -34,45 +34,41 @@ async def async_run_pre_deploy_check(
 
     Returns:
         A list of error messages. An empty list means the configuration is
-        valid (or the check was skipped because it is not applicable).
-        When fail_open is False, an inability to run the checker is returned
-        as an error so a destructive restore cannot be committed unchecked.
+        valid, or a snapshot restore targets a separate repository.
+        An unavailable checker is a validation failure.
     """
     # The HA config check validates hass.config.config_dir. It only makes sense
-    # when the repository IS the Home Assistant config directory. If it points
-    # somewhere else, skip the check (treat as "pass") instead of blocking.
-    if os.path.realpath(repo_path) != os.path.realpath(hass.config.config_dir):
-        _LOGGER.warning(
-            "Pre-deploy check skipped: repository path %s is not the Home "
-            "Assistant config directory %s",
-            repo_path,
-            hass.config.config_dir,
-        )
-        return []
-
+    # for the Home Assistant configuration directory.
     try:
+        paths_match = await hass.async_add_executor_job(
+            _same_directory, repo_path, hass.config.config_dir
+        )
+        if not paths_match:
+            if allow_other_repository:
+                return []
+            return ["The repository is outside the Home Assistant configuration directory."]
+
         # Imported lazily so the integration loads even on HA cores where the
         # helper signature differs.
         from homeassistant.helpers.check_config import async_check_ha_config_file
 
         result = await async_check_ha_config_file(hass)
+        errors = [err.message for err in result.errors]
     except Exception as err:  # noqa: BLE001 - normalize checker failures
-        if fail_open:
-            _LOGGER.warning(
-                "Pre-deploy check could not run (%s); allowing remote merge "
-                "to proceed",
-                err,
-            )
-            return []
-        _LOGGER.error("Restore configuration check could not run: %s", err)
-        return [f"Home Assistant configuration check could not run: {err}"]
-
-    errors = [err.message for err in result.errors]
+        _LOGGER.error(
+            "Home Assistant configuration check could not run (%s)",
+            type(err).__name__,
+        )
+        return ["Home Assistant configuration check could not run."]
     if errors:
         _LOGGER.warning(
             "Pre-deploy check found %d configuration error(s)", len(errors)
         )
     return errors
+
+
+def _same_directory(first: str, second: str) -> bool:
+    return os.path.realpath(first) == os.path.realpath(second)
 
 
 def notify_check_failed(hass: HomeAssistant, errors: list[str]) -> None:
