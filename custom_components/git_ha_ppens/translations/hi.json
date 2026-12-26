@@ -49,14 +49,16 @@
           "auth_method": "प्रमाणीकरण विधि",
           "auth_token": "व्यक्तिगत एक्सेस token",
           "auth_username": "प्रमाणीकरण उपयोगकर्ता नाम (केवल token)",
-          "ssh_key_path": "SSH निजी कुंजी पथ"
+          "ssh_key_path": "SSH निजी कुंजी पथ",
+          "ssh_known_hosts_path": "SSH known_hosts पथ (वैकल्पिक)"
         },
         "data_description": {
           "remote_url": "Git remote URL (उदा. https://github.com/user/repo.git या git@github.com:user/repo.git).",
           "auth_method": "Remote के साथ प्रमाणीकरण की विधि।",
           "auth_token": "HTTPS प्रमाणीकरण के लिए व्यक्तिगत एक्सेस token।",
           "auth_username": "HTTPS token के साथ उपयोग किया जाने वाला उपयोगकर्ता नाम। मौजूदा GitHub और GitLab सेटअप oauth2 रख सकते हैं। Bitbucket आम तौर पर repository access token के लिए x-token-auth या API token के लिए x-bitbucket-api-token-auth उपयोग करता है।",
-          "ssh_key_path": "SSH निजी कुंजी फ़ाइल का पथ (उदा. /config/.ssh/id_ed25519)."
+          "ssh_key_path": "SSH निजी कुंजी फ़ाइल का पथ (उदा. /config/.ssh/id_ed25519).",
+          "ssh_known_hosts_path": "विश्वसनीय SSH होस्ट कुंजियों की फ़ाइल। निजी कुंजी वाले फ़ोल्डर की known_hosts उपयोग करने के लिए खाली छोड़ें।"
         }
       }
     },
@@ -68,7 +70,9 @@
       "token_requires_https": "Token प्रमाणीकरण के लिए https:// remote URL आवश्यक है (या लोकल नेटवर्क host के लिए http://)।",
       "token_required": "Token प्रमाणीकरण के लिए एक व्यक्तिगत एक्सेस token आवश्यक है।",
       "auth_username_required": "Token प्रमाणीकरण के लिए प्रमाणीकरण उपयोगकर्ता नाम आवश्यक है।",
-      "ssh_key_not_found": "निर्दिष्ट SSH कुंजी फ़ाइल मौजूद नहीं है।"
+      "ssh_key_not_found": "निर्दिष्ट SSH कुंजी फ़ाइल मौजूद नहीं है।",
+      "known_hosts_requires_ssh_key": "known_hosts पथ के लिए SSH निजी कुंजी पथ आवश्यक है।",
+      "invalid_known_hosts_path": "known_hosts पथ किसी मौजूदा फ़ोल्डर में फ़ाइल का पूर्ण पथ होना चाहिए।"
     },
     "abort": {
       "already_configured": "यह कॉन्फ़िगरेशन पथ पहले से कॉन्फ़िगर है।"
@@ -125,6 +129,7 @@
           "auth_token": "व्यक्तिगत एक्सेस token",
           "auth_username": "प्रमाणीकरण उपयोगकर्ता नाम (केवल token)",
           "ssh_key_path": "SSH निजी कुंजी पथ",
+          "ssh_known_hosts_path": "SSH known_hosts पथ (वैकल्पिक)",
           "ai_commit_messages": "Commit संदेशों के लिए AI का उपयोग करें",
           "ai_agent_id": "Conversation agent"
         },
@@ -144,7 +149,8 @@
           "auth_method": "Remote के साथ प्रमाणीकरण की विधि।",
           "auth_token": "HTTPS प्रमाणीकरण के लिए व्यक्तिगत एक्सेस token।",
           "auth_username": "HTTPS token के साथ उपयोग किया जाने वाला उपयोगकर्ता नाम। मौजूदा GitHub और GitLab सेटअप oauth2 रख सकते हैं। Bitbucket आम तौर पर repository access token के लिए x-token-auth या API token के लिए x-bitbucket-api-token-auth उपयोग करता है।",
-          "ssh_key_path": "SSH निजी कुंजी फ़ाइल का पथ (उदा. /config/.ssh/id_ed25519)."
+          "ssh_key_path": "SSH निजी कुंजी फ़ाइल का पथ (उदा. /config/.ssh/id_ed25519).",
+          "ssh_known_hosts_path": "विश्वसनीय SSH होस्ट कुंजियों की फ़ाइल। निजी कुंजी वाले फ़ोल्डर की known_hosts उपयोग करने के लिए खाली छोड़ें।"
         }
       },
       "gitignore": {
@@ -214,6 +220,8 @@
       "token_required": "Token प्रमाणीकरण के लिए एक व्यक्तिगत एक्सेस token आवश्यक है।",
       "auth_username_required": "Token प्रमाणीकरण के लिए प्रमाणीकरण उपयोगकर्ता नाम आवश्यक है।",
       "ssh_key_not_found": "निर्दिष्ट SSH कुंजी फ़ाइल मौजूद नहीं है।",
+      "known_hosts_requires_ssh_key": "known_hosts पथ के लिए SSH निजी कुंजी पथ आवश्यक है।",
+      "invalid_known_hosts_path": "known_hosts पथ किसी मौजूदा फ़ोल्डर में फ़ाइल का पूर्ण पथ होना चाहिए।",
       "integration_not_loaded": "इंटीग्रेशन लोड नहीं है। पुनर्स्थापित करने से पहले इसे रीलोड करें।",
       "no_restore_commits": "पुनर्स्थापित करने के लिए कोई पुराना कमिट उपलब्ध नहीं है।",
       "dirty_working_tree": "पुनर्स्थापित करने से पहले सभी स्थानीय बदलाव कमिट, सिंक या त्यागें।",

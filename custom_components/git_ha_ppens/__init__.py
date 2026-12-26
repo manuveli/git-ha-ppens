@@ -55,6 +55,7 @@ from .const import (
     CONF_SIGNING_KEY_PATH,
     CONF_SOPS_ENABLED,
     CONF_SSH_KEY_PATH,
+    CONF_SSH_KNOWN_HOSTS_PATH,
     CORE_BACKUP_GITIGNORE_ENTRIES,
     DEFAULT_AUTO_GC,
     DEFAULT_AUTO_GC_INTERVAL_DAYS,
@@ -469,7 +470,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 ssh_key = data.get(CONF_SSH_KEY_PATH, "")
                 await git_manager.set_remote(remote_url)
                 if ssh_key:
-                    await git_manager.configure_ssh_auth(ssh_key)
+                    await git_manager.configure_ssh_auth(
+                        ssh_key, data.get(CONF_SSH_KNOWN_HOSTS_PATH, "")
+                    )
             else:
                 await git_manager.set_remote(remote_url)
 

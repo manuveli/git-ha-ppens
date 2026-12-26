@@ -63,6 +63,7 @@ from .const import (
     CONF_SOPS_ENABLED,
     CONF_SOPS_SECRETS_FILES,
     CONF_SSH_KEY_PATH,
+    CONF_SSH_KNOWN_HOSTS_PATH,
     DEFAULT_AUTO_GC,
     DEFAULT_AUTO_GC_INTERVAL_DAYS,
     DEFAULT_COMMIT_INTERVAL,
@@ -150,6 +151,18 @@ def _validate_remote_settings(user_input: dict[str, Any]) -> dict[str, str]:
         ssh_key = user_input.get(CONF_SSH_KEY_PATH, "")
         if ssh_key and not Path(ssh_key).is_file():
             errors["base"] = "ssh_key_not_found"
+        elif known_hosts := user_input.get(CONF_SSH_KNOWN_HOSTS_PATH, "").strip():
+            path = Path(known_hosts)
+            if not ssh_key:
+                errors["base"] = "known_hosts_requires_ssh_key"
+            elif (
+                # The file itself may not exist yet; ssh creates it.
+                not path.is_absolute()
+                or '"' in known_hosts
+                or path.is_dir()
+                or not path.parent.is_dir()
+            ):
+                errors["base"] = "invalid_known_hosts_path"
 
     return errors
 
@@ -160,6 +173,9 @@ def _normalize_remote_settings(user_input: dict[str, Any]) -> dict[str, Any]:
     remote_url = normalized.get(CONF_REMOTE_URL, "").strip()
     auth_method = normalized.get(CONF_AUTH_METHOD, AUTH_NONE)
     normalized[CONF_REMOTE_URL] = remote_url
+    normalized[CONF_SSH_KNOWN_HOSTS_PATH] = normalized.get(
+        CONF_SSH_KNOWN_HOSTS_PATH, ""
+    ).strip()
 
     if auth_method == AUTH_TOKEN and remote_url:
         normalized[CONF_AUTH_TOKEN] = normalized.get(
@@ -350,6 +366,7 @@ class GitHaPpensConfigFlow(ConfigFlow, domain=DOMAIN):
                         default=DEFAULT_TOKEN_AUTH_USERNAME,
                     ): str,
                     vol.Optional(CONF_SSH_KEY_PATH, default=""): str,
+                    vol.Optional(CONF_SSH_KNOWN_HOSTS_PATH, default=""): str,
                 }
             ),
             errors=errors,
@@ -1440,6 +1457,15 @@ class GitHaPpensOptionsFlow(OptionsFlow):
                     vol.Optional(
                         CONF_SSH_KEY_PATH,
                         default=current.get(CONF_SSH_KEY_PATH, ""),
+                    ): str,
+                    # A suggested value, unlike a default, can be cleared.
+                    vol.Optional(
+                        CONF_SSH_KNOWN_HOSTS_PATH,
+                        description={
+                            "suggested_value": current.get(
+                                CONF_SSH_KNOWN_HOSTS_PATH, ""
+                            )
+                        },
                     ): str,
                     vol.Required(
                         CONF_AI_COMMIT_MESSAGES,

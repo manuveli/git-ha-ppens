@@ -49,14 +49,16 @@
           "auth_method": "Metodo di autenticazione",
           "auth_token": "Token di accesso personale",
           "auth_username": "Nome utente di autenticazione (solo token)",
-          "ssh_key_path": "Percorso della chiave privata SSH"
+          "ssh_key_path": "Percorso della chiave privata SSH",
+          "ssh_known_hosts_path": "Percorso del file SSH known_hosts (facoltativo)"
         },
         "data_description": {
           "remote_url": "L'URL del remote git (es. https://github.com/user/repo.git o git@github.com:user/repo.git).",
           "auth_method": "Metodo di autenticazione per il remote.",
           "auth_token": "Token di accesso personale per l'autenticazione HTTPS.",
           "auth_username": "Nome utente associato al token HTTPS. Le configurazioni GitHub e GitLab esistenti possono mantenere oauth2. Bitbucket usa comunemente x-token-auth per i token di accesso al repository o x-bitbucket-api-token-auth per i token API.",
-          "ssh_key_path": "Percorso del file della chiave privata SSH (es. /config/.ssh/id_ed25519)."
+          "ssh_key_path": "Percorso del file della chiave privata SSH (es. /config/.ssh/id_ed25519).",
+          "ssh_known_hosts_path": "File delle chiavi host SSH attendibili. Lasciare vuoto per usare known_hosts nella cartella della chiave privata."
         }
       }
     },
@@ -68,7 +70,9 @@
       "token_requires_https": "L'autenticazione tramite token richiede un URL remoto https:// (o http:// per un host della rete locale).",
       "token_required": "Per l'autenticazione tramite token è necessario un token di accesso personale.",
       "auth_username_required": "Per l'autenticazione tramite token è necessario un nome utente di autenticazione.",
-      "ssh_key_not_found": "Il file della chiave SSH specificato non esiste."
+      "ssh_key_not_found": "Il file della chiave SSH specificato non esiste.",
+      "known_hosts_requires_ssh_key": "Un percorso known_hosts richiede il percorso di una chiave privata SSH.",
+      "invalid_known_hosts_path": "Il percorso known_hosts deve essere il percorso assoluto di un file in una cartella esistente."
     },
     "abort": {
       "already_configured": "Questo percorso di configurazione è già configurato."
@@ -125,6 +129,7 @@
           "auth_token": "Token di accesso personale",
           "auth_username": "Nome utente di autenticazione (solo token)",
           "ssh_key_path": "Percorso della chiave privata SSH",
+          "ssh_known_hosts_path": "Percorso del file SSH known_hosts (facoltativo)",
           "ai_commit_messages": "Usa l'IA per i messaggi di commit",
           "ai_agent_id": "Agente di conversazione"
         },
@@ -144,7 +149,8 @@
           "auth_method": "Metodo di autenticazione per il remote.",
           "auth_token": "Token di accesso personale per l'autenticazione HTTPS.",
           "auth_username": "Nome utente associato al token HTTPS. Le configurazioni GitHub e GitLab esistenti possono mantenere oauth2. Bitbucket usa comunemente x-token-auth per i token di accesso al repository o x-bitbucket-api-token-auth per i token API.",
-          "ssh_key_path": "Percorso del file della chiave privata SSH (es. /config/.ssh/id_ed25519)."
+          "ssh_key_path": "Percorso del file della chiave privata SSH (es. /config/.ssh/id_ed25519).",
+          "ssh_known_hosts_path": "File delle chiavi host SSH attendibili. Lasciare vuoto per usare known_hosts nella cartella della chiave privata."
         }
       },
       "gitignore": {
@@ -214,6 +220,8 @@
       "token_required": "Per l'autenticazione tramite token è necessario un token di accesso personale.",
       "auth_username_required": "Per l'autenticazione tramite token è necessario un nome utente di autenticazione.",
       "ssh_key_not_found": "Il file della chiave SSH specificato non esiste.",
+      "known_hosts_requires_ssh_key": "Un percorso known_hosts richiede il percorso di una chiave privata SSH.",
+      "invalid_known_hosts_path": "Il percorso known_hosts deve essere il percorso assoluto di un file in una cartella esistente.",
       "integration_not_loaded": "L’integrazione non è caricata. Ricaricala prima del ripristino.",
       "no_restore_commits": "Non sono disponibili commit precedenti.",
       "dirty_working_tree": "Esegui commit, sincronizza o elimina tutte le modifiche locali prima del ripristino.",

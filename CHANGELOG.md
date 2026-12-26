@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Optional "SSH known_hosts path" field in setup and options
+
+### Fixed
+- SSH host keys are now kept in a `known_hosts` file next to the SSH key, so they survive Home Assistant container updates and can be managed from `/config`; entries in `~/.ssh/known_hosts` are still honored
+
 ## [1.7.1] - 2026-12-07
 
 ### Added

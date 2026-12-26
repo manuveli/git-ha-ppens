@@ -49,14 +49,16 @@
           "auth_method": "Authentifizierungsmethode",
           "auth_token": "Persönlicher Zugriffstoken",
           "auth_username": "Authentifizierungs-Benutzername (nur Token)",
-          "ssh_key_path": "Pfad zum privaten SSH-Schlüssel"
+          "ssh_key_path": "Pfad zum privaten SSH-Schlüssel",
+          "ssh_known_hosts_path": "Pfad zur SSH-known_hosts-Datei (optional)"
         },
         "data_description": {
           "remote_url": "Die Git-Remote-URL (z.B. https://github.com/user/repo.git oder git@github.com:user/repo.git).",
           "auth_method": "Authentifizierungsmethode für das Remote-Repository.",
           "auth_token": "Persönlicher Zugriffstoken für HTTPS-Authentifizierung.",
           "auth_username": "Benutzername für das HTTPS-Token. Bestehende GitHub- und GitLab-Konfigurationen können oauth2 beibehalten. Bitbucket verwendet üblicherweise x-token-auth für Repository-Zugriffstoken oder x-bitbucket-api-token-auth für API-Token.",
-          "ssh_key_path": "Pfad zur privaten SSH-Schlüsseldatei (z.B. /config/.ssh/id_ed25519)."
+          "ssh_key_path": "Pfad zur privaten SSH-Schlüsseldatei (z.B. /config/.ssh/id_ed25519).",
+          "ssh_known_hosts_path": "Datei für vertrauenswürdige SSH-Host-Schlüssel. Leer lassen, um known_hosts im Ordner des privaten Schlüssels zu verwenden."
         }
       }
     },
@@ -68,7 +70,9 @@
       "token_requires_https": "Token-Authentifizierung erfordert eine https://-Remote-URL (oder http:// für einen Host im lokalen Netzwerk).",
       "token_required": "Für die Token-Authentifizierung ist ein persönlicher Zugriffstoken erforderlich.",
       "auth_username_required": "Für die Token-Authentifizierung ist ein Authentifizierungs-Benutzername erforderlich.",
-      "ssh_key_not_found": "Die angegebene SSH-Schlüsseldatei existiert nicht."
+      "ssh_key_not_found": "Die angegebene SSH-Schlüsseldatei existiert nicht.",
+      "known_hosts_requires_ssh_key": "Ein known_hosts-Pfad erfordert einen Pfad zum privaten SSH-Schlüssel.",
+      "invalid_known_hosts_path": "Der known_hosts-Pfad muss ein absoluter Dateipfad in einem vorhandenen Ordner sein."
     },
     "abort": {
       "already_configured": "Dieser Konfigurationspfad ist bereits eingerichtet."
@@ -146,7 +150,8 @@
           "auth_method": "Authentifizierungsmethode",
           "auth_token": "Persönlicher Zugriffstoken",
           "auth_username": "Authentifizierungs-Benutzername (nur Token)",
-          "ssh_key_path": "Pfad zum privaten SSH-Schlüssel"
+          "ssh_key_path": "Pfad zum privaten SSH-Schlüssel",
+          "ssh_known_hosts_path": "Pfad zur SSH-known_hosts-Datei (optional)"
         },
         "data_description": {
           "git_user": "Der Name, der als Commit-Autor angezeigt wird.",
@@ -164,7 +169,8 @@
           "auth_method": "Authentifizierungsmethode für das Remote-Repository.",
           "auth_token": "Persönlicher Zugriffstoken für HTTPS-Authentifizierung.",
           "auth_username": "Benutzername für das HTTPS-Token. Bestehende GitHub- und GitLab-Konfigurationen können oauth2 beibehalten. Bitbucket verwendet üblicherweise x-token-auth für Repository-Zugriffstoken oder x-bitbucket-api-token-auth für API-Token.",
-          "ssh_key_path": "Pfad zur privaten SSH-Schlüsseldatei (z.B. /config/.ssh/id_ed25519)."
+          "ssh_key_path": "Pfad zur privaten SSH-Schlüsseldatei (z.B. /config/.ssh/id_ed25519).",
+          "ssh_known_hosts_path": "Datei für vertrauenswürdige SSH-Host-Schlüssel. Leer lassen, um known_hosts im Ordner des privaten Schlüssels zu verwenden."
         }
       },
       "gitignore": {
@@ -234,6 +240,8 @@
       "token_required": "Für die Token-Authentifizierung ist ein persönlicher Zugriffstoken erforderlich.",
       "auth_username_required": "Für die Token-Authentifizierung ist ein Authentifizierungs-Benutzername erforderlich.",
       "ssh_key_not_found": "Die angegebene SSH-Schlüsseldatei existiert nicht.",
+      "known_hosts_requires_ssh_key": "Ein known_hosts-Pfad erfordert einen Pfad zum privaten SSH-Schlüssel.",
+      "invalid_known_hosts_path": "Der known_hosts-Pfad muss ein absoluter Dateipfad in einem vorhandenen Ordner sein.",
       "integration_not_loaded": "Die Integration ist derzeit nicht geladen. Lade sie vor der Wiederherstellung neu.",
       "no_restore_commits": "Es gibt keine früheren Commits, die wiederhergestellt werden können.",
       "dirty_working_tree": "Committe, synchronisiere oder verwirf zuerst alle vorgemerkten, nicht vorgemerkten und ungetrackten Änderungen.",

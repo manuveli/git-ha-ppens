@@ -49,14 +49,16 @@
           "auth_method": "Kimlik doğrulama yöntemi",
           "auth_token": "Kişisel erişim token'ı",
           "auth_username": "Kimlik doğrulama kullanıcı adı (yalnızca token)",
-          "ssh_key_path": "SSH özel anahtar yolu"
+          "ssh_key_path": "SSH özel anahtar yolu",
+          "ssh_known_hosts_path": "SSH known_hosts yolu (isteğe bağlı)"
         },
         "data_description": {
           "remote_url": "Git remote URL'si (örn. https://github.com/user/repo.git veya git@github.com:user/repo.git).",
           "auth_method": "Remote ile kimlik doğrulama yöntemi.",
           "auth_token": "HTTPS kimlik doğrulaması için kişisel erişim token'ı.",
           "auth_username": "HTTPS token'ı ile eşleştirilen kullanıcı adı. Mevcut GitHub ve GitLab kurulumları oauth2 değerini koruyabilir. Bitbucket genellikle depo erişim token'ları için x-token-auth veya API token'ları için x-bitbucket-api-token-auth kullanır.",
-          "ssh_key_path": "SSH özel anahtar dosyasının yolu (örn. /config/.ssh/id_ed25519)."
+          "ssh_key_path": "SSH özel anahtar dosyasının yolu (örn. /config/.ssh/id_ed25519).",
+          "ssh_known_hosts_path": "Güvenilen SSH sunucu anahtarlarının dosyası. Özel anahtarın klasöründeki known_hosts dosyasını kullanmak için boş bırakın."
         }
       }
     },
@@ -68,7 +70,9 @@
       "token_requires_https": "Token kimlik doğrulaması için https:// remote URL gereklidir (yerel ağdaki bir host için http://).",
       "token_required": "Token kimlik doğrulaması için kişisel erişim token'ı gereklidir.",
       "auth_username_required": "Token kimlik doğrulaması için bir kimlik doğrulama kullanıcı adı gereklidir.",
-      "ssh_key_not_found": "Belirtilen SSH anahtar dosyası mevcut değil."
+      "ssh_key_not_found": "Belirtilen SSH anahtar dosyası mevcut değil.",
+      "known_hosts_requires_ssh_key": "known_hosts yolu için bir SSH özel anahtar yolu gerekir.",
+      "invalid_known_hosts_path": "known_hosts yolu, mevcut bir klasördeki mutlak bir dosya yolu olmalıdır."
     },
     "abort": {
       "already_configured": "Bu yapılandırma yolu zaten yapılandırılmış."
@@ -125,6 +129,7 @@
           "auth_token": "Kişisel erişim token'ı",
           "auth_username": "Kimlik doğrulama kullanıcı adı (yalnızca token)",
           "ssh_key_path": "SSH özel anahtar yolu",
+          "ssh_known_hosts_path": "SSH known_hosts yolu (isteğe bağlı)",
           "ai_commit_messages": "Commit mesajları için yapay zeka kullan",
           "ai_agent_id": "Konuşma aracısı"
         },
@@ -144,7 +149,8 @@
           "auth_method": "Remote ile kimlik doğrulama yöntemi.",
           "auth_token": "HTTPS kimlik doğrulaması için kişisel erişim token'ı.",
           "auth_username": "HTTPS token'ı ile eşleştirilen kullanıcı adı. Mevcut GitHub ve GitLab kurulumları oauth2 değerini koruyabilir. Bitbucket genellikle depo erişim token'ları için x-token-auth veya API token'ları için x-bitbucket-api-token-auth kullanır.",
-          "ssh_key_path": "SSH özel anahtar dosyasının yolu (örn. /config/.ssh/id_ed25519)."
+          "ssh_key_path": "SSH özel anahtar dosyasının yolu (örn. /config/.ssh/id_ed25519).",
+          "ssh_known_hosts_path": "Güvenilen SSH sunucu anahtarlarının dosyası. Özel anahtarın klasöründeki known_hosts dosyasını kullanmak için boş bırakın."
         }
       },
       "gitignore": {
@@ -214,6 +220,8 @@
       "token_required": "Token kimlik doğrulaması için kişisel erişim token'ı gereklidir.",
       "auth_username_required": "Token kimlik doğrulaması için bir kimlik doğrulama kullanıcı adı gereklidir.",
       "ssh_key_not_found": "Belirtilen SSH anahtar dosyası mevcut değil.",
+      "known_hosts_requires_ssh_key": "known_hosts yolu için bir SSH özel anahtar yolu gerekir.",
+      "invalid_known_hosts_path": "known_hosts yolu, mevcut bir klasördeki mutlak bir dosya yolu olmalıdır.",
       "integration_not_loaded": "Entegrasyon yüklü değil. Geri yüklemeden önce yeniden yükleyin.",
       "no_restore_commits": "Geri yüklenecek daha eski commit yok.",
       "dirty_working_tree": "Geri yüklemeden önce tüm yerel değişiklikleri commit edin, eşitleyin veya atın.",
