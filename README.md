@@ -90,7 +90,8 @@
 - 📝 **Auto-generated commit messages** listing the changed files
 
 ### 🔁 Auto-Sync (GitOps)
-- 🔄 **Periodic git fetch** checks the remote on a configurable interval (default 5 min, range 60–3600s)
+- 🔄 **Remote change detection** uses periodic fetch by default (5 min, configurable from 60–3600s)
+- 🔄 **signed GitHub push webhooks** are supported for a faster sync
 - ⬇️ **Auto-pull** when the integration detects your instance is behind the remote
 - ⬆️ **Auto-push** sends any clean local commits upstream, including commits created by ESPHome, VS Code, or manual Git commands
 - ✅ **Pre-deploy check** *(optional)* — validates incoming remote changes after pulls or push-fallback merges and **automatically rolls them back** if the check fails
@@ -147,6 +148,7 @@ With git-ha-ppens you get a full GitOps loop without any extra tooling:
 Edit config in VS Code / GitHub  →  push to remote
          ↓
 git-ha-ppens fetches periodically (default: every 5 min)
+or after a GitHub push webhook trigger
          ↓
 Detects your instance is behind  →  auto-pull
          ↓
@@ -167,15 +169,17 @@ Home Assistant is up to date ✓
 
 1. Configure a remote repository (GitHub, GitLab, etc.) in the integration setup
 2. Enable **Auto-Pull** in the commit settings
-3. Set a **Fetch Interval** (default 5 min) so the integration checks for remote changes periodically
+3. Set a **Fetch Interval** (default 5 min) so the integration checks for remote changes periodically or configure a **push webhook** so your repository informs home assistant about new comits
 4. Optionally enable **Auto-Push** to send clean local commits upstream automatically, including commits created by external tools
 5. Optionally enable the **Pre-deploy check** to validate incoming changes and roll back automatically if the config is broken
 
 That's it. From this point on, your HA config and your git remote stay in sync automatically.
 
-> 🛡️ **Pre-deploy check:** When enabled, every incoming remote merge — whether triggered by a pull or by a rejected push that needs to integrate remote commits — runs a Home Assistant configuration check **after** merging and before the result is pushed. If the check reports errors, git-ha-ppens performs a `git reset --hard` back to the last working commit, fires a `git_ha_ppens_check_failed` event, and creates a persistent notification listing the errors — so a bad commit on the remote can't take down your instance. This check validates the live configuration directory, so it only runs when `repo_path` is your HA config directory (e.g. `/config`).
+> 🛡️ **Pre-deploy check:** When enabled, every incoming remote merge — whether triggered by a pull or by a rejected push that needs to integrate remote commits — runs a Home Assistant configuration check **after** merging and before the result is pushed. If the check reports errors or cannot run, git-ha-ppens performs a `git reset --hard` back to the last working commit, fires a `git_ha_ppens_check_failed` event, and creates a persistent notification listing the errors — so a bad commit on the remote can't take down your instance. This check validates the live configuration directory, so it only runs when `repo_path` is your HA config directory (e.g. `/config`).
 >
-> The rejected remote revision is not retried until the remote advances. Once you push a corrective commit, Auto-Pull explicitly merges and validates the corrected history. If Auto-Push is also enabled, git-ha-ppens publishes that validated merge automatically so the repository returns to a fully synchronized state. A real content conflict is aborted cleanly and still requires manual resolution; remote history is never force-pushed.
+> **Allow merges if the checker is unavailable** is off by default. Turn it on to let remote merges proceed when the checker cannot run. Reported configuration errors still trigger rollback. Restoring a snapshot of the Home Assistant configuration directory still requires a successful check.
+>
+> Automatic pulls skip the rejected revision until the remote advances or the integration reloads. Once you push a corrective commit, Auto-Pull explicitly merges and validates the corrected history. If Auto-Push is also enabled, git-ha-ppens publishes that validated merge automatically so the repository returns to a fully synchronized state. A real content conflict is aborted cleanly and still requires manual resolution; remote history is never force-pushed.
 
 ---
 
@@ -187,7 +191,7 @@ The integration is configured entirely through the UI. The setup flow has **3 st
 
 | Option | Description | Default |
 |--------|-------------|---------|
-| `repo_path` | Path to the HA configuration directory | `/config` |
+| `repo_path` | Local repository directory | Home Assistant configuration directory |
 | `git_user` | Git author name for commits | *(required)* |
 | `git_email` | Git author email for commits | *(required)* |
 
@@ -196,14 +200,10 @@ The integration is configured entirely through the UI. The setup flow has **3 st
 | Option | Description | Default |
 |--------|-------------|---------|
 | `auto_commit` | Automatically commit when files change | `true` |
-| `auto_push` | Push any clean local committed history to the remote, including commits created by external tools | `true` |
-| `auto_pull` | Pull automatically when the instance is behind the remote | `false` |
-| `pre_deploy_check` | Validate incoming remote merges and roll back if the check fails | `false` |
 | `commit_interval` | Debounce interval in seconds (30–86400) | `300` |
-| `scan_interval` | Status polling interval in seconds (10–3600) | `30` |
-| `fetch_interval` | How often to fetch from remote in seconds (60–3600) | `300` |
+| `scan_interval` | Refresh local Git status sensors (10–3600 seconds) | `30` |
 
-### Step 3: ☁️ Remote Repository *(recommended; required for GitOps sync)*
+### Step 3: ☁️ Remote Repository and Webhook *(recommended; required for GitOps sync)*
 
 A remote repository is optional only if you want to use git-ha-ppens for local
 version history, status monitoring, and configuration restores. Configure a
@@ -218,6 +218,33 @@ effect when a remote is configured.
 | `auth_token` | Personal access token (for HTTPS or local HTTP) | *(empty)* |
 | `auth_username` | Username paired with the token | `oauth2` |
 | `ssh_key_path` | Path to SSH private key file | *(empty)* |
+| `webhook_secret` | Shared secret for GitHub push webhooks | *(empty)* |
+| `remote_polling` | Check the remote on a schedule | `true` |
+| `fetch_interval` | Time between scheduled fetches (60–3600 seconds) | `300` |
+| `auto_pull` | Apply incoming commits automatically | `false` |
+| `auto_push` | Send local commits to the remote automatically | `true` |
+| `pre_deploy_check` | Validate incoming merges to the HA configuration directory | `false` |
+| `pre_deploy_fail_open` | Allow incoming merges if enabled validation cannot run | `false` |
+
+#### GitHub push webhook
+
+1. In **GitHub webhook**, copy the payload URL and enter a random secret,
+   for example one generated by `openssl rand -hex 32`. GitHub needs a reachable
+   HTTPS URL. Set the external URL under **Settings → System → Network** if needed.
+2. In GitHub, open the repository’s **Settings → Webhooks** and add a webhook.
+   Paste the URL, choose **application/json** and **Just the push event**, and
+   enter the same secret.
+3. Enable **Auto-pull** to apply incoming commits. Keep remote polling on if
+   you want scheduled checks as a fallback for missed webhooks.
+
+A signed push to the checked-out branch triggers a fetch. A `202` response
+means the delivery was accepted. Check the integration’s status for the pull
+result. Clear the secret to disable the webhook.
+
+With remote polling off, startup branch discovery and the initial auto-push
+are skipped. Use a checkout that tracks the intended branch, or use **Push**
+once to set up tracking. Local status checks and pushes after auto-commit
+continue to work.
 
 The `oauth2` authentication username preserves existing GitHub and GitLab
 setups. Bitbucket repository, project, or workspace access tokens commonly use
