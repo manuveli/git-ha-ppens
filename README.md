@@ -218,6 +218,7 @@ effect when a remote is configured.
 | `auth_token` | Personal access token (for HTTPS or local HTTP) | *(empty)* |
 | `auth_username` | Username paired with the token | `oauth2` |
 | `ssh_key_path` | Path to SSH private key file | *(empty)* |
+| `ssh_known_hosts_path` | File for trusted SSH host keys (requires `ssh_key_path`) | *`known_hosts` next to the key* |
 
 The `oauth2` authentication username preserves existing GitHub and GitLab
 setups. Bitbucket repository, project, or workspace access tokens commonly use
@@ -994,6 +995,7 @@ your Home Assistant version and diagnostics when reporting the problem.
 - For GitHub classic tokens, this normally means the `repo` scope; fine-grained tokens must have access to the target repository and Contents read/write permission
 - Verify the token authentication username for your provider: `oauth2` for existing GitHub/GitLab setups, commonly `x-token-auth` for Bitbucket repository access tokens, or the value required by your provider
 - For SSH, ensure the private-key path is accessible from Home Assistant Core and the public key is registered with the provider
+- SSH host keys are read from and saved to the file set in `ssh_known_hosts_path`, by default a `known_hosts` file in the same folder as your private key, for example `/config/.ssh/known_hosts`. A new host is added automatically on first connection. If a server's host key changed and you trust the new one, remove the old entry with `ssh-keygen -R "[host]:port" -f /config/.ssh/known_hosts` (use just `host` for port 22)
 </details>
 
 <details>

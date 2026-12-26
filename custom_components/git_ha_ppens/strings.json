@@ -49,14 +49,16 @@
           "auth_method": "Authentication method",
           "auth_token": "Personal access token",
           "auth_username": "Authentication username (token only)",
-          "ssh_key_path": "SSH private key path"
+          "ssh_key_path": "SSH private key path",
+          "ssh_known_hosts_path": "SSH known_hosts path (optional)"
         },
         "data_description": {
           "remote_url": "The git remote URL (e.g., https://github.com/user/repo.git or git@github.com:user/repo.git).",
           "auth_method": "How to authenticate with the remote.",
           "auth_token": "Personal access token for HTTPS authentication.",
           "auth_username": "Username paired with the HTTPS token. Existing GitHub and GitLab setups can keep oauth2. Bitbucket commonly uses x-token-auth for repository access tokens or x-bitbucket-api-token-auth for API tokens.",
-          "ssh_key_path": "Path to the SSH private key file (e.g., /config/.ssh/id_ed25519)."
+          "ssh_key_path": "Path to the SSH private key file (e.g., /config/.ssh/id_ed25519).",
+          "ssh_known_hosts_path": "File for trusted SSH host keys. Leave empty to use known_hosts in the same folder as the private key."
         }
       }
     },
@@ -68,7 +70,9 @@
       "token_requires_https": "Token authentication requires an https:// remote URL (or http:// for a local network host).",
       "token_required": "A personal access token is required for token authentication.",
       "auth_username_required": "An authentication username is required for token authentication.",
-      "ssh_key_not_found": "The specified SSH key file does not exist."
+      "ssh_key_not_found": "The specified SSH key file does not exist.",
+      "known_hosts_requires_ssh_key": "A known_hosts path requires an SSH private key path.",
+      "invalid_known_hosts_path": "The known_hosts path must be an absolute file path in an existing folder."
     },
     "abort": {
       "already_configured": "This configuration path is already configured."
@@ -142,6 +146,7 @@
           "auth_token": "Personal access token",
           "auth_username": "Authentication username (token only)",
           "ssh_key_path": "SSH private key path",
+          "ssh_known_hosts_path": "SSH known_hosts path (optional)",
           "ai_commit_messages": "Use AI for commit messages",
           "ai_agent_id": "Conversation agent",
           "fetch_interval": "Remote fetch interval (seconds)",
@@ -164,7 +169,8 @@
           "auth_method": "How to authenticate with the remote.",
           "auth_token": "Personal access token for HTTPS authentication.",
           "auth_username": "Username paired with the HTTPS token. Existing GitHub and GitLab setups can keep oauth2. Bitbucket commonly uses x-token-auth for repository access tokens or x-bitbucket-api-token-auth for API tokens.",
-          "ssh_key_path": "Path to the SSH private key file (e.g., /config/.ssh/id_ed25519)."
+          "ssh_key_path": "Path to the SSH private key file (e.g., /config/.ssh/id_ed25519).",
+          "ssh_known_hosts_path": "File for trusted SSH host keys. Leave empty to use known_hosts in the same folder as the private key."
         }
       },
       "gitignore": {
@@ -234,6 +240,8 @@
       "token_required": "A personal access token is required for token authentication.",
       "auth_username_required": "An authentication username is required for token authentication.",
       "ssh_key_not_found": "The specified SSH key file does not exist.",
+      "known_hosts_requires_ssh_key": "A known_hosts path requires an SSH private key path.",
+      "invalid_known_hosts_path": "The known_hosts path must be an absolute file path in an existing folder.",
       "integration_not_loaded": "The integration is not currently loaded. Reload it before restoring.",
       "no_restore_commits": "There are no earlier commits available to restore.",
       "dirty_working_tree": "Commit, sync, or discard all staged, unstaged, and untracked changes before restoring.",

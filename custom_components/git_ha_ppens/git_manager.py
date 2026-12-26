@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import shutil
 import stat
 import tempfile
@@ -3584,13 +3585,35 @@ class GitManager:
             f"HEAD:{probe_ref}",
         )
 
-    async def configure_ssh_auth(self, ssh_key_path: str) -> None:
+    async def configure_ssh_auth(
+        self, ssh_key_path: str, known_hosts_path: str = ""
+    ) -> None:
         """Configure SSH-based authentication."""
         key_path = Path(ssh_key_path)
         if not key_path.is_file():
             raise GitError(f"SSH key not found: {ssh_key_path}")
 
-        ssh_command = f"ssh -i {ssh_key_path} -o StrictHostKeyChecking=accept-new"
+        # ~/.ssh belongs to the Home Assistant container and is lost when it
+        # is recreated, so host keys are kept in the configured file, by
+        # default next to the private key. ssh records new hosts in the first
+        # file and checks both.
+        known_hosts = known_hosts_path or str(
+            key_path.absolute().with_name("known_hosts")
+        )
+        # ssh expands "%" tokens in this option.
+        known_hosts = known_hosts.replace("%", "%%")
+        options = f'UserKnownHostsFile="{known_hosts}" ~/.ssh/known_hosts'
+        ssh_command = shlex.join(
+            [
+                "ssh",
+                "-i",
+                ssh_key_path,
+                "-o",
+                "StrictHostKeyChecking=accept-new",
+                "-o",
+                options,
+            ]
+        )
         await self._run_git(
             "config", "core.sshCommand", ssh_command
         )
