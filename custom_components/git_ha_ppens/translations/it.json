@@ -21,20 +21,20 @@
         "data": {
           "auto_commit": "Abilita auto-commit alla modifica dei file",
           "commit_interval": "Intervallo di ritardo dell'auto-commit (secondi)",
-          "scan_interval": "Intervallo di aggiornamento dello stato (secondi)",
+          "scan_interval": "Aggiornamento stato Git locale (secondi)",
           "ai_commit_messages": "Usa l'IA per i messaggi di commit",
-          "ai_agent_id": "Agente di conversazione"
+          "ai_agent_id": "Agente conversazionale per i messaggi di commit con IA"
         },
         "data_description": {
           "auto_commit": "Committa automaticamente quando i file di configurazione vengono modificati.",
           "commit_interval": "Tempo di attesa in secondi dopo l'ultima modifica prima di committare automaticamente. Minimo 30, massimo 86400 (24h).",
-          "scan_interval": "Frequenza di controllo dello stato git per l'aggiornamento dei sensori. Minimo 10, massimo 3600 (1h).",
+          "scan_interval": "Aggiorna il ramo, l’ultimo commit e le modifiche non committate dal repository locale. I controlli remoti hanno un intervallo distinto. Minimo 10, massimo 3600.",
           "ai_commit_messages": "Usa un agente di conversazione IA configurato per generare messaggi di commit descrittivi dal diff git.",
-          "ai_agent_id": "Agente di conversazione da usare. Lascia vuoto per usare l’agente di conversazione predefinito di Home Assistant."
+          "ai_agent_id": "Si usa con i messaggi di commit generati dall’IA. Lascia vuoto per usare l’agente conversazionale predefinito di Home Assistant."
         }
       },
       "remote": {
-        "title": "Repository Remoto (opzionale)",
+        "title": "Repository remoto e webhook",
         "description": "Configura un repository remoto per push/pull. Lascia l'URL vuoto per saltare.",
         "sections": {
           "remote_connection": {
@@ -51,26 +51,44 @@
               "auth_token": "Token di accesso personale per l'autenticazione HTTPS.",
               "auth_username": "Nome utente associato al token HTTPS. Le configurazioni GitHub e GitLab esistenti possono mantenere oauth2. Bitbucket usa comunemente x-token-auth per i token di accesso al repository o x-bitbucket-api-token-auth per i token API.",
               "ssh_key_path": "Percorso del file della chiave privata SSH (es. /config/.ssh/id_ed25519)."
-            }
+            },
+            "name": "Connessione remota"
           },
           "polling": {
             "data": {
-              "fetch_interval": "Intervallo di fetch remoto (secondi)"
+              "fetch_interval": "Intervallo di fetch remoto (secondi)",
+              "remote_polling": "Controlla periodicamente il repository remoto"
             },
             "data_description": {
-              "fetch_interval": "Quanto spesso eseguire il fetch dal remoto per verificare nuovi commit. Minimo 60, massimo 3600."
-            }
+              "fetch_interval": "Controlla il remoto a questo intervallo quando la verifica periodica è attiva. I webhook avviano un fetch autonomo. Minimo 60, massimo 3600.",
+              "remote_polling": "Attiva la sincronizzazione periodica e il rilevamento all’avvio del ramo predefinito del remoto."
+            },
+            "name": "Verifica periodica del remoto",
+            "description": "Controlla periodicamente il remoto, anche se un webhook non arriva."
           },
           "sync": {
             "data": {
               "auto_pull": "Abilita auto-pull dal remote",
               "auto_push": "Abilita auto-push dopo ogni commit",
-              "pre_deploy_check": "Convalida le modifiche remote prima di applicarle"
+              "pre_deploy_check": "Convalida le modifiche remote prima di applicarle",
+              "pre_deploy_fail_open": "Consenti le fusioni se la verifica non è disponibile"
             },
             "data_description": {
-              "auto_pull": "Pulla automaticamente i nuovi commit dal repository remoto quando vengono rilevate modifiche. Richiede un remote configurato.",
+              "auto_pull": "Applica automaticamente i commit in ingresso dopo un webhook o un controllo periodico. Disattiva per scaricare le modifiche senza applicarle.",
               "auto_push": "Pusha automaticamente verso il repository remoto dopo ogni auto-commit. Richiede un remote configurato.",
-              "pre_deploy_check": "Esegue un controllo della configurazione di Home Assistant dopo il pull. Se fallisce, il pull viene ripristinato all'ultimo stato funzionante. Richiede che la directory di configurazione sia il percorso del repository."
+              "pre_deploy_check": "Verifica le fusioni in ingresso nella directory di configurazione di Home Assistant. Gli altri repository saltano questa verifica.",
+              "pre_deploy_fail_open": "Si applica quando la convalida remota è attiva. Gli errori di configurazione rilevati annullano comunque la fusione. Il ripristino continua a richiedere una verifica riuscita."
+            },
+            "name": "Sincronizzazione e convalida"
+          },
+          "github_webhook": {
+            "name": "Webhook GitHub",
+            "description": "Copia l’URL del payload qui sotto. In GitHub scegli application/json come tipo di contenuto e seleziona solo l’evento push. Per cambiare il nome host, aggiorna l’URL esterno di Home Assistant in Impostazioni → Sistema → Rete.",
+            "data": {
+              "webhook_secret": "Segreto del webhook GitHub"
+            },
+            "data_description": {
+              "webhook_secret": "Usa lo stesso segreto casuale in GitHub e Home Assistant, con almeno 32 caratteri ASCII stampabili senza spazi. Lascia vuoto per disattivare il webhook."
             }
           }
         }
@@ -84,7 +102,9 @@
       "token_requires_https": "L'autenticazione tramite token richiede un URL remoto https:// (o http:// per un host della rete locale).",
       "token_required": "Per l'autenticazione tramite token è necessario un token di accesso personale.",
       "auth_username_required": "Per l'autenticazione tramite token è necessario un nome utente di autenticazione.",
-      "ssh_key_not_found": "Il file della chiave SSH specificato non esiste."
+      "ssh_key_not_found": "Il file della chiave SSH specificato non esiste.",
+      "invalid_webhook_secret": "Usa almeno 32 caratteri ASCII stampabili senza spazi.",
+      "webhook_requires_remote": "Configura un repository Git remoto prima di attivare il webhook."
     },
     "abort": {
       "already_configured": "Questo percorso di configurazione è già configurato."
@@ -135,25 +155,26 @@
       },
       "general": {
         "title": "Impostazioni generali",
-        "description": "Modifica le tue impostazioni di git-ha-ppens.",
         "sections": {
           "local_commits": {
             "data": {
               "git_user": "Nome utente Git",
               "git_email": "Email Git",
-              "scan_interval": "Intervallo di aggiornamento dello stato (secondi)",
+              "scan_interval": "Aggiornamento stato Git locale (secondi)",
               "auto_commit": "Abilita auto-commit",
               "commit_interval": "Intervallo di ritardo dell'auto-commit (secondi)",
               "ai_commit_messages": "Usa l'IA per i messaggi di commit",
-              "ai_agent_id": "Agente di conversazione"
+              "ai_agent_id": "Agente conversazionale per i messaggi di commit con IA"
             },
             "data_description": {
               "git_user": "Il nome che apparirà come autore del commit.",
               "git_email": "L'email che apparirà come autore del commit.",
-              "scan_interval": "Frequenza di controllo dello stato git per l'aggiornamento dei sensori. Minimo 10, massimo 3600 (1h).",
+              "scan_interval": "Aggiorna il ramo, l’ultimo commit e le modifiche non committate dal repository locale. I controlli remoti hanno un intervallo distinto. Minimo 10, massimo 3600.",
               "auto_commit": "Committa automaticamente quando i file di configurazione vengono modificati.",
-              "commit_interval": "Tempo di attesa in secondi dopo l'ultima modifica prima di committare automaticamente. Minimo 30, massimo 86400 (24h)."
-            }
+              "commit_interval": "Tempo di attesa in secondi dopo l'ultima modifica prima di committare automaticamente. Minimo 30, massimo 86400 (24h).",
+              "ai_agent_id": "Si usa con i messaggi di commit generati dall’IA. Lascia vuoto per usare l’agente conversazionale predefinito di Home Assistant."
+            },
+            "name": "Git locale"
           },
           "remote_connection": {
             "data": {
@@ -169,27 +190,35 @@
               "auth_token": "Token di accesso personale per l'autenticazione HTTPS.",
               "auth_username": "Nome utente associato al token HTTPS. Le configurazioni GitHub e GitLab esistenti possono mantenere oauth2. Bitbucket usa comunemente x-token-auth per i token di accesso al repository o x-bitbucket-api-token-auth per i token API.",
               "ssh_key_path": "Percorso del file della chiave privata SSH (es. /config/.ssh/id_ed25519)."
-            }
+            },
+            "name": "Connessione remota"
           },
           "polling": {
             "data": {
-              "fetch_interval": "Intervallo di fetch remoto (secondi)"
+              "fetch_interval": "Intervallo di fetch remoto (secondi)",
+              "remote_polling": "Controlla periodicamente il repository remoto"
             },
             "data_description": {
-              "fetch_interval": "Quanto spesso eseguire il fetch dal remoto per verificare nuovi commit. Minimo 60, massimo 3600."
-            }
+              "fetch_interval": "Controlla il remoto a questo intervallo quando la verifica periodica è attiva. I webhook avviano un fetch autonomo. Minimo 60, massimo 3600.",
+              "remote_polling": "Controlla la sincronizzazione periodica e il rilevamento all’avvio del ramo predefinito. Restano disponibili le verifiche locali, i push dopo i commit automatici, le operazioni manuali e i webhook firmati."
+            },
+            "name": "Verifica periodica del remoto",
+            "description": "Controlla periodicamente il remoto, anche se un webhook non arriva."
           },
           "sync": {
             "data": {
               "auto_pull": "Abilita auto-pull dal remote",
               "auto_push": "Abilita auto-push dopo ogni commit",
-              "pre_deploy_check": "Convalida le modifiche remote prima di applicarle"
+              "pre_deploy_check": "Convalida le modifiche remote prima di applicarle",
+              "pre_deploy_fail_open": "Consenti le fusioni se la verifica non è disponibile"
             },
             "data_description": {
-              "auto_pull": "Pulla automaticamente i nuovi commit dal repository remoto quando vengono rilevate modifiche. Richiede un remote configurato.",
+              "auto_pull": "Applica automaticamente i commit in ingresso dopo un webhook o un controllo periodico. Disattiva per scaricare le modifiche senza applicarle.",
               "auto_push": "Pusha automaticamente verso il repository remoto dopo ogni auto-commit. Richiede un remote configurato.",
-              "pre_deploy_check": "Esegue un controllo della configurazione di Home Assistant dopo il pull. Se fallisce, il pull viene ripristinato all'ultimo stato funzionante. Richiede che la directory di configurazione sia il percorso del repository."
-            }
+              "pre_deploy_check": "Verifica le fusioni in ingresso nella directory di configurazione di Home Assistant. Gli altri repository saltano questa verifica.",
+              "pre_deploy_fail_open": "Si applica quando la convalida remota è attiva. Gli errori di configurazione rilevati annullano comunque la fusione. Il ripristino continua a richiedere una verifica riuscita."
+            },
+            "name": "Sincronizzazione e convalida"
           },
           "maintenance": {
             "data": {
@@ -199,6 +228,17 @@
             "data_description": {
               "auto_gc": "Esegue periodicamente un `git gc` standard per rimuovere i file temporanei rimasti da operazioni Git interrotte. Vengono rimossi solo i dati più vecchi di due settimane e la cronologia non viene mai riscritta.",
               "auto_gc_interval_days": "Giorni tra due esecuzioni automatiche. Minimo 1, massimo 30."
+            },
+            "name": "Manutenzione Git"
+          },
+          "github_webhook": {
+            "name": "Webhook GitHub",
+            "description": "Copia l’URL del payload qui sotto. In GitHub scegli application/json come tipo di contenuto e seleziona solo l’evento push. Per cambiare il nome host, aggiorna l’URL esterno di Home Assistant in Impostazioni → Sistema → Rete.",
+            "data": {
+              "webhook_secret": "Segreto del webhook GitHub"
+            },
+            "data_description": {
+              "webhook_secret": "Usa lo stesso segreto casuale in GitHub e Home Assistant, con almeno 32 caratteri ASCII stampabili senza spazi. Lascia vuoto per disattivare il webhook."
             }
           }
         }
@@ -300,7 +340,9 @@
       "sops_existing_sidecars_need_key": "Il repository contiene già file dei segreti cifrati. Inserisci la chiave segreta age per cui sono stati cifrati; una nuova chiave non può decifrarli.",
       "sops_key_cannot_decrypt": "Questa chiave age non può decifrare i file dei segreti cifrati nel repository. Inserisci la chiave per cui sono stati cifrati.",
       "sops_settings_changed": "Nel frattempo le impostazioni SOPS sono state modificate, quindi non è stato salvato nulla. Controlla le impostazioni e salva di nuovo.",
-      "sops_value_would_change": "SOPS non può cifrare tutti i segreti: {details}. Correggi il valore nel file e salva di nuovo; non è stato modificato nulla."
+      "sops_value_would_change": "SOPS non può cifrare tutti i segreti: {details}. Correggi il valore nel file e salva di nuovo; non è stato modificato nulla.",
+      "invalid_webhook_secret": "Usa almeno 32 caratteri ASCII stampabili senza spazi.",
+      "webhook_requires_remote": "Configura un repository Git remoto prima di attivare il webhook."
     },
     "abort": {
       "restore_preview_missing": "L’anteprima è scaduta. Riavvia il ripristino.",
@@ -552,6 +594,13 @@
           "name": "File",
           "description": "File di segreti da ripristinare, relativi al repository. Devono corrispondere ai file di segreti configurati e avere una copia cifrata. Se vuoto, vengono ripristinati tutti i file di segreti configurati con una copia cifrata."
         }
+      }
+    }
+  },
+  "selector": {
+    "conversation_unavailable": {
+      "options": {
+        "value": "Configura un agente conversazionale in Home Assistant per poterlo selezionare qui."
       }
     }
   }
