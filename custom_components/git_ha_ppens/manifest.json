@@ -3,6 +3,7 @@
   "name": "git-ha-ppens",
   "codeowners": ["@manuveli"],
   "config_flow": true,
+  "dependencies": ["webhook"],
   "documentation": "https://github.com/manuveli/git-ha-ppens",
   "integration_type": "service",
   "iot_class": "local_polling",

@@ -20,23 +20,15 @@
         "description": "Otomatik commit davranışını yapılandır.",
         "data": {
           "auto_commit": "Dosya değişikliklerinde auto-commit'i etkinleştir",
-          "auto_push": "Her commit'ten sonra auto-push'u etkinleştir",
-          "auto_pull": "Remote'tan auto-pull'u etkinleştir",
-          "pre_deploy_check": "Uzak değişiklikleri uygulamadan önce doğrula",
           "commit_interval": "Auto-commit bekleme süresi (saniye)",
           "scan_interval": "Durum sorgulama aralığı (saniye)",
-          "fetch_interval": "Uzak getirme aralığı (saniye)",
           "ai_commit_messages": "Commit mesajları için yapay zeka kullan",
           "ai_agent_id": "Konuşma aracısı"
         },
         "data_description": {
           "auto_commit": "Yapılandırma dosyaları değiştiğinde otomatik olarak commit atar.",
-          "auto_push": "Her auto-commit'ten sonra remote repository'ye otomatik olarak push yapar. Yapılandırılmış bir remote gerektirir.",
-          "auto_pull": "Remote repository'deki yeni commit'leri algıladığında otomatik olarak pull yapar. Yapılandırılmış bir remote gerektirir.",
-          "pre_deploy_check": "Pull işleminden sonra bir Home Assistant yapılandırma kontrolü çalıştırır. Başarısız olursa, pull son çalışan duruma geri alınır. Depo yolu olarak yapılandırma dizinini gerektirir.",
           "commit_interval": "Son değişiklikten sonra otomatik commit atmadan önce beklenecek saniye sayısı. Minimum 30, maksimum 86400 (24s).",
           "scan_interval": "Sensör güncellemeleri için git durumunun ne sıklıkta sorgulanacağı. Minimum 10, maksimum 3600 (1s).",
-          "fetch_interval": "Yeni commit'leri kontrol etmek için uzaktan ne sıklıkta getirileceği. Minimum 60, maksimum 3600.",
           "ai_commit_messages": "Git diff'inden açıklayıcı commit mesajları oluşturmak için yapılandırılmış bir yapay zeka conversation agent'ı kullanır.",
           "ai_agent_id": "Kullanılacak konuşma aracısı. Home Assistant'ın varsayılan konuşma aracısını kullanmak için boş bırak."
         }
@@ -44,19 +36,43 @@
       "remote": {
         "title": "Remote Repository (İsteğe bağlı)",
         "description": "Push/pull için bir remote repository yapılandır. Atlamak için URL'yi boş bırak.",
-        "data": {
-          "remote_url": "Remote URL",
-          "auth_method": "Kimlik doğrulama yöntemi",
-          "auth_token": "Kişisel erişim token'ı",
-          "auth_username": "Kimlik doğrulama kullanıcı adı (yalnızca token)",
-          "ssh_key_path": "SSH özel anahtar yolu"
-        },
-        "data_description": {
-          "remote_url": "Git remote URL'si (örn. https://github.com/user/repo.git veya git@github.com:user/repo.git).",
-          "auth_method": "Remote ile kimlik doğrulama yöntemi.",
-          "auth_token": "HTTPS kimlik doğrulaması için kişisel erişim token'ı.",
-          "auth_username": "HTTPS token'ı ile eşleştirilen kullanıcı adı. Mevcut GitHub ve GitLab kurulumları oauth2 değerini koruyabilir. Bitbucket genellikle depo erişim token'ları için x-token-auth veya API token'ları için x-bitbucket-api-token-auth kullanır.",
-          "ssh_key_path": "SSH özel anahtar dosyasının yolu (örn. /config/.ssh/id_ed25519)."
+        "sections": {
+          "remote_connection": {
+            "data": {
+              "remote_url": "Remote URL",
+              "auth_method": "Kimlik doğrulama yöntemi",
+              "auth_token": "Kişisel erişim token'ı",
+              "auth_username": "Kimlik doğrulama kullanıcı adı (yalnızca token)",
+              "ssh_key_path": "SSH özel anahtar yolu"
+            },
+            "data_description": {
+              "remote_url": "Git remote URL'si (örn. https://github.com/user/repo.git veya git@github.com:user/repo.git).",
+              "auth_method": "Remote ile kimlik doğrulama yöntemi.",
+              "auth_token": "HTTPS kimlik doğrulaması için kişisel erişim token'ı.",
+              "auth_username": "HTTPS token'ı ile eşleştirilen kullanıcı adı. Mevcut GitHub ve GitLab kurulumları oauth2 değerini koruyabilir. Bitbucket genellikle depo erişim token'ları için x-token-auth veya API token'ları için x-bitbucket-api-token-auth kullanır.",
+              "ssh_key_path": "SSH özel anahtar dosyasının yolu (örn. /config/.ssh/id_ed25519)."
+            }
+          },
+          "polling": {
+            "data": {
+              "fetch_interval": "Uzak getirme aralığı (saniye)"
+            },
+            "data_description": {
+              "fetch_interval": "Yeni commit'leri kontrol etmek için uzaktan ne sıklıkta getirileceği. Minimum 60, maksimum 3600."
+            }
+          },
+          "sync": {
+            "data": {
+              "auto_pull": "Remote'tan auto-pull'u etkinleştir",
+              "auto_push": "Her commit'ten sonra auto-push'u etkinleştir",
+              "pre_deploy_check": "Uzak değişiklikleri uygulamadan önce doğrula"
+            },
+            "data_description": {
+              "auto_pull": "Remote repository'deki yeni commit'leri algıladığında otomatik olarak pull yapar. Yapılandırılmış bir remote gerektirir.",
+              "auto_push": "Her auto-commit'ten sonra remote repository'ye otomatik olarak push yapar. Yapılandırılmış bir remote gerektirir.",
+              "pre_deploy_check": "Pull işleminden sonra bir Home Assistant yapılandırma kontrolü çalıştırır. Başarısız olursa, pull son çalışan duruma geri alınır. Depo yolu olarak yapılandırma dizinini gerektirir."
+            }
+          }
         }
       }
     },
@@ -86,7 +102,13 @@
           "sops": "Gizli bilgi şifreleme (SOPS)"
         }
       },
-      "restore": {"title": "Yapılandırmayı geri yükle", "menu_options": {"restore_recent": "Yakın tarihli bir commit seç", "restore_sha": "Eski bir commit SHA'sı gir"}},
+      "restore": {
+        "title": "Yapılandırmayı geri yükle",
+        "menu_options": {
+          "restore_recent": "Yakın tarihli bir commit seç",
+          "restore_sha": "Eski bir commit SHA'sı gir"
+        }
+      },
       "restore_recent": {
         "title": "Yakın tarihli bir commit seç",
         "description": "**Geçerli HEAD (zaten etkin ve seçilemez):**\n{head_commit}\n\nGeçerli HEAD'i geri almak için hemen altındaki ilk commiti seçin. Geri yükleme, izlenen yapılandırması seçilen önceki durumla eşleşen yeni bir commit oluşturur.",
@@ -102,49 +124,83 @@
       "restore_confirm": {
         "title": "Geri yüklemeyi onayla",
         "description": "`{target_hash}` — **{target_message}**, {target_author} ({target_time}) geri yüklenecek.\n\nHEAD sıfırlanmadan veya geçmiş yeniden yazılmadan yeni bir commit oluşturulur. Commit öncesinde Home Assistant yapılandırması doğrulanır.\n\n**Geri alınacak yeni commitler ({commit_count})**\n{commits}\n\n**İzlenen dosya değişiklikleri ({file_count})**\n{files}\n\n**İstatistikler:** +{additions} / -{deletions}; ikili dosyalar: {binary_files}",
-        "data": {"restore_confirm": "Anlıyorum ve bu yapılandırmayı geri yüklemek istiyorum", "restore_push": "Geri yükleme commitini uzak depoya gönder"},
-        "data_description": {"restore_confirm": "Zorunlu güvenlik onayı.", "restore_push": "Push başarısız olursa geçerli commit yerelde kalır ve daha sonra gönderilebilir."}
+        "data": {
+          "restore_confirm": "Anlıyorum ve bu yapılandırmayı geri yüklemek istiyorum",
+          "restore_push": "Geri yükleme commitini uzak depoya gönder"
+        },
+        "data_description": {
+          "restore_confirm": "Zorunlu güvenlik onayı.",
+          "restore_push": "Push başarısız olursa geçerli commit yerelde kalır ve daha sonra gönderilebilir."
+        }
       },
       "general": {
         "title": "Genel ayarlar",
         "description": "git-ha-ppens ayarlarını düzenle.",
-        "data": {
-          "git_user": "Git kullanıcı adı",
-          "git_email": "Git e-postası",
-          "auto_commit": "Auto-commit'i etkinleştir",
-          "auto_push": "Her commit'ten sonra auto-push'u etkinleştir",
-          "auto_pull": "Remote'tan auto-pull'u etkinleştir",
-          "pre_deploy_check": "Uzak değişiklikleri uygulamadan önce doğrula",
-          "commit_interval": "Auto-commit bekleme süresi (saniye)",
-          "scan_interval": "Durum sorgulama aralığı (saniye)",
-          "fetch_interval": "Uzak getirme aralığı (saniye)",
-          "auto_gc": "Otomatik Git çöp toplama",
-          "auto_gc_interval_days": "Çöp toplama aralığı (gün)",
-          "remote_url": "Remote URL",
-          "auth_method": "Kimlik doğrulama yöntemi",
-          "auth_token": "Kişisel erişim token'ı",
-          "auth_username": "Kimlik doğrulama kullanıcı adı (yalnızca token)",
-          "ssh_key_path": "SSH özel anahtar yolu",
-          "ai_commit_messages": "Commit mesajları için yapay zeka kullan",
-          "ai_agent_id": "Konuşma aracısı"
-        },
-        "data_description": {
-          "git_user": "Commit yazarı olarak görünecek isim.",
-          "git_email": "Commit yazarı olarak görünecek e-posta.",
-          "auto_commit": "Yapılandırma dosyaları değiştiğinde otomatik olarak commit atar.",
-          "auto_push": "Her auto-commit'ten sonra remote repository'ye otomatik olarak push yapar. Yapılandırılmış bir remote gerektirir.",
-          "auto_pull": "Remote repository'deki yeni commit'leri algıladığında otomatik olarak pull yapar. Yapılandırılmış bir remote gerektirir.",
-          "pre_deploy_check": "Pull işleminden sonra bir Home Assistant yapılandırma kontrolü çalıştırır. Başarısız olursa, pull son çalışan duruma geri alınır. Depo yolu olarak yapılandırma dizinini gerektirir.",
-          "commit_interval": "Son değişiklikten sonra otomatik commit atmadan önce beklenecek saniye sayısı. Minimum 30, maksimum 86400 (24s).",
-          "scan_interval": "Sensör güncellemeleri için git durumunun ne sıklıkta sorgulanacağı. Minimum 10, maksimum 3600 (1s).",
-          "fetch_interval": "Yeni commit'leri kontrol etmek için uzaktan ne sıklıkta getirileceği. Minimum 60, maksimum 3600.",
-          "auto_gc": "Yarıda kalan Git işlemlerinden arta kalan geçici dosyaları kaldırmak için düzenli olarak standart bir `git gc` çalıştırır. Yalnızca iki haftadan eski veriler kaldırılır ve geçmiş asla yeniden yazılmaz.",
-          "auto_gc_interval_days": "Otomatik çalıştırmalar arasındaki gün sayısı. En az 1, en fazla 30.",
-          "remote_url": "Git remote URL'si (örn. https://github.com/user/repo.git veya git@github.com:user/repo.git).",
-          "auth_method": "Remote ile kimlik doğrulama yöntemi.",
-          "auth_token": "HTTPS kimlik doğrulaması için kişisel erişim token'ı.",
-          "auth_username": "HTTPS token'ı ile eşleştirilen kullanıcı adı. Mevcut GitHub ve GitLab kurulumları oauth2 değerini koruyabilir. Bitbucket genellikle depo erişim token'ları için x-token-auth veya API token'ları için x-bitbucket-api-token-auth kullanır.",
-          "ssh_key_path": "SSH özel anahtar dosyasının yolu (örn. /config/.ssh/id_ed25519)."
+        "sections": {
+          "local_commits": {
+            "data": {
+              "git_user": "Git kullanıcı adı",
+              "git_email": "Git e-postası",
+              "scan_interval": "Durum sorgulama aralığı (saniye)",
+              "auto_commit": "Auto-commit'i etkinleştir",
+              "commit_interval": "Auto-commit bekleme süresi (saniye)",
+              "ai_commit_messages": "Commit mesajları için yapay zeka kullan",
+              "ai_agent_id": "Konuşma aracısı"
+            },
+            "data_description": {
+              "git_user": "Commit yazarı olarak görünecek isim.",
+              "git_email": "Commit yazarı olarak görünecek e-posta.",
+              "scan_interval": "Sensör güncellemeleri için git durumunun ne sıklıkta sorgulanacağı. Minimum 10, maksimum 3600 (1s).",
+              "auto_commit": "Yapılandırma dosyaları değiştiğinde otomatik olarak commit atar.",
+              "commit_interval": "Son değişiklikten sonra otomatik commit atmadan önce beklenecek saniye sayısı. Minimum 30, maksimum 86400 (24s)."
+            }
+          },
+          "remote_connection": {
+            "data": {
+              "remote_url": "Remote URL",
+              "auth_method": "Kimlik doğrulama yöntemi",
+              "auth_token": "Kişisel erişim token'ı",
+              "auth_username": "Kimlik doğrulama kullanıcı adı (yalnızca token)",
+              "ssh_key_path": "SSH özel anahtar yolu"
+            },
+            "data_description": {
+              "remote_url": "Git remote URL'si (örn. https://github.com/user/repo.git veya git@github.com:user/repo.git).",
+              "auth_method": "Remote ile kimlik doğrulama yöntemi.",
+              "auth_token": "HTTPS kimlik doğrulaması için kişisel erişim token'ı.",
+              "auth_username": "HTTPS token'ı ile eşleştirilen kullanıcı adı. Mevcut GitHub ve GitLab kurulumları oauth2 değerini koruyabilir. Bitbucket genellikle depo erişim token'ları için x-token-auth veya API token'ları için x-bitbucket-api-token-auth kullanır.",
+              "ssh_key_path": "SSH özel anahtar dosyasının yolu (örn. /config/.ssh/id_ed25519)."
+            }
+          },
+          "polling": {
+            "data": {
+              "fetch_interval": "Uzak getirme aralığı (saniye)"
+            },
+            "data_description": {
+              "fetch_interval": "Yeni commit'leri kontrol etmek için uzaktan ne sıklıkta getirileceği. Minimum 60, maksimum 3600."
+            }
+          },
+          "sync": {
+            "data": {
+              "auto_pull": "Remote'tan auto-pull'u etkinleştir",
+              "auto_push": "Her commit'ten sonra auto-push'u etkinleştir",
+              "pre_deploy_check": "Uzak değişiklikleri uygulamadan önce doğrula"
+            },
+            "data_description": {
+              "auto_pull": "Remote repository'deki yeni commit'leri algıladığında otomatik olarak pull yapar. Yapılandırılmış bir remote gerektirir.",
+              "auto_push": "Her auto-commit'ten sonra remote repository'ye otomatik olarak push yapar. Yapılandırılmış bir remote gerektirir.",
+              "pre_deploy_check": "Pull işleminden sonra bir Home Assistant yapılandırma kontrolü çalıştırır. Başarısız olursa, pull son çalışan duruma geri alınır. Depo yolu olarak yapılandırma dizinini gerektirir."
+            }
+          },
+          "maintenance": {
+            "data": {
+              "auto_gc": "Otomatik Git çöp toplama",
+              "auto_gc_interval_days": "Çöp toplama aralığı (gün)"
+            },
+            "data_description": {
+              "auto_gc": "Yarıda kalan Git işlemlerinden arta kalan geçici dosyaları kaldırmak için düzenli olarak standart bir `git gc` çalıştırır. Yalnızca iki haftadan eski veriler kaldırılır ve geçmiş asla yeniden yazılmaz.",
+              "auto_gc_interval_days": "Otomatik çalıştırmalar arasındaki gün sayısı. En az 1, en fazla 30."
+            }
+          }
         }
       },
       "gitignore": {

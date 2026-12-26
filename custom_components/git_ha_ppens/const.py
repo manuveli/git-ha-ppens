@@ -27,6 +27,9 @@ CONF_SCAN_INTERVAL: Final = "scan_interval"
 CONF_AI_COMMIT_MESSAGES: Final = "ai_commit_messages"
 CONF_AI_AGENT_ID: Final = "ai_agent_id"
 CONF_FETCH_INTERVAL: Final = "fetch_interval"
+CONF_REMOTE_POLLING: Final = "remote_polling"
+CONF_WEBHOOK_ID: Final = "webhook_id"
+CONF_WEBHOOK_SECRET: Final = "webhook_secret"
 CONF_AUTO_GC: Final = "auto_gc"
 CONF_AUTO_GC_INTERVAL_DAYS: Final = "auto_gc_interval_days"
 CONF_GITIGNORE_CONTENT: Final = "gitignore_content"
@@ -34,6 +37,7 @@ CONF_GITIGNORE_CUSTOM: Final = "gitignore_custom"
 CONF_GITIGNORE_INITIALIZED: Final = "gitignore_initialized"
 CONF_GITIGNORE_MIGRATION_VERSION: Final = "gitignore_migration_version"
 CONF_PRE_DEPLOY_CHECK: Final = "pre_deploy_check"
+CONF_PRE_DEPLOY_FAIL_OPEN: Final = "pre_deploy_fail_open"
 CONF_RESTORE_TARGET: Final = "restore_target"
 CONF_RESTORE_CONFIRM: Final = "restore_confirm"
 CONF_RESTORE_PUSH: Final = "restore_push"
@@ -73,7 +77,6 @@ LOCAL_HTTP_NETWORKS: Final = tuple(
 )
 
 # Defaults
-DEFAULT_REPO_PATH: Final = "/config"
 DEFAULT_COMMIT_INTERVAL: Final = 300  # seconds (5 minutes)
 DEFAULT_SCAN_INTERVAL: Final = 30  # seconds
 DEFAULT_FETCH_INTERVAL: Final = 300  # seconds (5 minutes)

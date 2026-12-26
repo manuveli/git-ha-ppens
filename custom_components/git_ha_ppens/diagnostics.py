@@ -11,6 +11,7 @@ from homeassistant.core import HomeAssistant
 
 from .const import (
     CONF_AUTH_TOKEN,
+    CONF_WEBHOOK_SECRET,
     CONF_AUTH_USERNAME,
     CONF_COMMIT_SIGNING,
     CONF_GIT_EMAIL,
@@ -169,6 +170,9 @@ def _redact_config(config: dict[str, Any]) -> dict[str, Any]:
     # Redact token
     if redacted.get(CONF_AUTH_TOKEN):
         redacted[CONF_AUTH_TOKEN] = "**REDACTED**"
+
+    if redacted.get(CONF_WEBHOOK_SECRET):
+        redacted[CONF_WEBHOOK_SECRET] = "**REDACTED**"
 
     # Authentication usernames can contain personal email addresses.
     if redacted.get(CONF_AUTH_USERNAME):

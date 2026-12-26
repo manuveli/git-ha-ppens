@@ -90,7 +90,7 @@
 - 📝 **Auto-generated commit messages** listing the changed files
 
 ### 🔁 Auto-Sync (GitOps)
-- 🔄 **Periodic git fetch** checks the remote on a configurable interval (default 5 min, range 60–3600s)
+- 🔄 **Remote change detection** uses periodic fetch by default (5 min, configurable from 60–3600s) and supports signed GitHub push webhooks
 - ⬇️ **Auto-pull** when the integration detects your instance is behind the remote
 - ⬆️ **Auto-push** sends any clean local commits upstream, including commits created by ESPHome, VS Code, or manual Git commands
 - ✅ **Pre-deploy check** *(optional)* — validates incoming remote changes after pulls or push-fallback merges and **automatically rolls them back** if the check fails
@@ -173,9 +173,11 @@ Home Assistant is up to date ✓
 
 That's it. From this point on, your HA config and your git remote stay in sync automatically.
 
-> 🛡️ **Pre-deploy check:** When enabled, every incoming remote merge — whether triggered by a pull or by a rejected push that needs to integrate remote commits — runs a Home Assistant configuration check **after** merging and before the result is pushed. If the check reports errors, git-ha-ppens performs a `git reset --hard` back to the last working commit, fires a `git_ha_ppens_check_failed` event, and creates a persistent notification listing the errors — so a bad commit on the remote can't take down your instance. This check validates the live configuration directory, so it only runs when `repo_path` is your HA config directory (e.g. `/config`).
+> 🛡️ **Pre-deploy check:** When enabled for the Home Assistant configuration directory, every incoming remote merge — whether triggered by a pull or by a rejected push that needs to integrate remote commits — runs a Home Assistant configuration check **after** merging and before the result is pushed. If the check reports errors, or if it cannot run with the fallback disabled, git-ha-ppens performs a `git reset --hard` back to the last working commit, fires a `git_ha_ppens_check_failed` event, and creates a persistent notification listing the errors — so a bad commit on the remote can't take down your instance. Repositories outside the Home Assistant configuration directory (for example, a separate ESPHome folder) continue to sync and skip this check.
 >
-> The rejected remote revision is not retried until the remote advances. Once you push a corrective commit, Auto-Pull explicitly merges and validates the corrected history. If Auto-Push is also enabled, git-ha-ppens publishes that validated merge automatically so the repository returns to a fully synchronized state. A real content conflict is aborted cleanly and still requires manual resolution; remote history is never force-pushed.
+> If a Home Assistant update breaks the checker, turn on **Allow merges if the checker is unavailable** in **Configure → General** to let remote merges proceed when the checker cannot run. Keep **Validate remote changes before applying** enabled so reported configuration errors still trigger rollback. The fallback is off by default and applies to remote merges. Snapshot restores for the Home Assistant configuration directory still require a successful check.
+>
+> Automatic pulls skip a rejected revision until the remote advances or the integration reloads. Saving the fallback setting reloads the integration so it can consider the same revision again. Once you push a corrective commit, Auto-Pull explicitly merges and validates the corrected history. If Auto-Push is also enabled, git-ha-ppens publishes that validated merge automatically so the repository returns to a fully synchronized state. A real content conflict is aborted cleanly and still requires manual resolution; remote history is never force-pushed.
 
 ---
 
@@ -198,10 +200,12 @@ The integration is configured entirely through the UI. The setup flow has **3 st
 | `auto_commit` | Automatically commit when files change | `true` |
 | `auto_push` | Push any clean local committed history to the remote, including commits created by external tools | `true` |
 | `auto_pull` | Pull automatically when the instance is behind the remote | `false` |
-| `pre_deploy_check` | Validate incoming remote merges and roll back if the check fails | `false` |
+| `pre_deploy_check` | Validate incoming remote merges and roll back on configuration errors | `false` |
+| `pre_deploy_fail_open` | Allow incoming remote merges when enabled validation cannot run | `false` |
 | `commit_interval` | Debounce interval in seconds (30–86400) | `300` |
-| `scan_interval` | Status polling interval in seconds (10–3600) | `30` |
-| `fetch_interval` | How often to fetch from remote in seconds (60–3600) | `300` |
+| `scan_interval` | Refresh local Git status sensors such as branch, last commit, and uncommitted changes (10–3600 seconds) | `30` |
+| `fetch_interval` | Seconds between automatic fetches when remote polling is enabled (60–3600) | `300` |
+| `remote_polling` | Enable scheduled remote synchronization and startup branch discovery | `true` |
 
 ### Step 3: ☁️ Remote Repository *(recommended; required for GitOps sync)*
 
@@ -218,6 +222,27 @@ effect when a remote is configured.
 | `auth_token` | Personal access token (for HTTPS or local HTTP) | *(empty)* |
 | `auth_username` | Username paired with the token | `oauth2` |
 | `ssh_key_path` | Path to SSH private key file | *(empty)* |
+| `webhook_secret` | Shared secret for GitHub push notifications, available during setup and in General options | *(empty)* |
+
+#### GitHub push webhook
+
+1. Open **Remote Repository and Webhook** during setup, or **Configure → General** for an existing entry. In **GitHub webhook**, copy the generated payload URL and set a unique secret (for example, generate one with `openssl rand -hex 32`). If the displayed URL is blank or local, set your Home Assistant external HTTPS URL in **Settings → System → Network**.
+2. In the GitHub repository’s **Settings → Webhooks**, add a webhook. Paste the copied URL into **Payload URL**, choose `application/json`, enter the same secret, and select **Just the push event**. The Home Assistant endpoint must be reachable by GitHub.
+3. Enable **Auto-pull** to apply incoming commits. Enable **Validate remote changes before applying** for the Home Assistant configuration repository to require a successful configuration check. In the **Remote polling** section, leave **Poll the remote repository** on to recover missed deliveries, or turn it off to fetch on webhooks.
+
+The endpoint authenticates the raw payload using GitHub’s SHA-256 signature.
+A signed push to the checked-out branch queues a fetch from the configured
+origin. With auto-pull off, the fetch only updates remote tracking state and
+status. The endpoint accepts payloads up to 1 MiB. A successful response
+acknowledges receipt. Check the integration’s status and events for the result.
+Clear the secret to disable the endpoint.
+
+Turning off remote polling skips startup remote branch discovery and the initial
+automatic push. Start with a checkout that tracks the intended branch, or
+establish tracking with the manual Push action. Local status scans and pushes
+from the integration’s auto-commit watcher still run. Manual Git operations and
+pushes that reconcile divergent history may contact origin. Commits made
+outside the watcher can be sent with manual Push.
 
 The `oauth2` authentication username preserves existing GitHub and GitLab
 setups. Bitbucket repository, project, or workspace access tokens commonly use
@@ -225,7 +250,8 @@ setups. Bitbucket repository, project, or workspace access tokens commonly use
 account's Bitbucket username. The setting is ignored for SSH and unauthenticated
 remotes.
 
-A new repository uses the default branch of the remote, for example `master`.
+With remote polling enabled, a new repository uses the default branch of the
+remote, for example `master`.
 If the remote is empty or cannot be reached, it uses `main`. Configure the
 remote during the initial setup: a repository that already has commits, for
 example because the remote was only added later in the options, keeps its
@@ -631,7 +657,7 @@ If you want more descriptive, context-aware commit messages, you can optionally 
 
 ### ✅ Enabling AI Commit-Messages
 
-AI commit messages can be enabled during the initial setup (Step 2: Auto-Commit Settings) or at any time later via **Settings → Devices & Services → git-ha-ppens → Configure**.
+Enable **Use AI for commit messages** and choose a **Conversation agent for AI commits** in **Auto-Commit Settings** during setup, or in **Configure → General → Local Git** afterward. The picker lists agents already configured in Home Assistant.
 
 | Option | Description | Default |
 |--------|-------------|---------|

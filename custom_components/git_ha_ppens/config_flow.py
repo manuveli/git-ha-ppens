@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from collections.abc import Mapping
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
@@ -15,9 +16,11 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     OptionsFlow,
 )
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
+    ConstantSelector,
     ConversationAgentSelector,
     TextSelector,
     TextSelectorConfig,
@@ -50,6 +53,8 @@ from .const import (
     CONF_GITIGNORE_CONTENT,
     CONF_GITIGNORE_CUSTOM,
     CONF_PRE_DEPLOY_CHECK,
+    CONF_PRE_DEPLOY_FAIL_OPEN,
+    CONF_REMOTE_POLLING,
     CONF_REMOTE_URL,
     CONF_REPO_PATH,
     CONF_RESTORE_CONFIRM,
@@ -63,12 +68,13 @@ from .const import (
     CONF_SOPS_ENABLED,
     CONF_SOPS_SECRETS_FILES,
     CONF_SSH_KEY_PATH,
+    CONF_WEBHOOK_ID,
+    CONF_WEBHOOK_SECRET,
     DEFAULT_AUTO_GC,
     DEFAULT_AUTO_GC_INTERVAL_DAYS,
     DEFAULT_COMMIT_INTERVAL,
     DEFAULT_COMMIT_SIGNING,
     DEFAULT_FETCH_INTERVAL,
-    DEFAULT_REPO_PATH,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_SOPS_SECRETS_FILES,
     DEFAULT_TOKEN_AUTH_USERNAME,
@@ -90,6 +96,7 @@ from .git_manager import (
     RestoreValidationError,
     StaleRestorePreviewError,
 )
+from .git_webhook import is_valid_webhook_secret, webhook_url
 from .sops_download import (
     SopsChecksumMismatchError,
     SopsDownloadError,
@@ -117,12 +124,19 @@ from .tracked_secrets import (
 
 _LOGGER = logging.getLogger(__name__)
 
+_WEBHOOK_PAYLOAD_URL = "webhook_payload_url"
+
 
 def _validate_remote_settings(user_input: dict[str, Any]) -> dict[str, str]:
     """Validate remote authentication settings shared by setup and options."""
     errors: dict[str, str] = {}
     remote_url = user_input.get(CONF_REMOTE_URL, "").strip()
     auth_method = user_input.get(CONF_AUTH_METHOD, AUTH_NONE)
+    secret = user_input.get(CONF_WEBHOOK_SECRET, "")
+    if secret and not is_valid_webhook_secret(secret):
+        errors["base"] = "invalid_webhook_secret"
+    elif secret and not remote_url:
+        errors["base"] = "webhook_requires_remote"
 
     if not remote_url:
         return errors
@@ -157,6 +171,7 @@ def _validate_remote_settings(user_input: dict[str, Any]) -> dict[str, str]:
 def _normalize_remote_settings(user_input: dict[str, Any]) -> dict[str, Any]:
     """Normalize auth data and discard a username when token auth is unused."""
     normalized = dict(user_input)
+    normalized.pop(_WEBHOOK_PAYLOAD_URL, None)
     remote_url = normalized.get(CONF_REMOTE_URL, "").strip()
     auth_method = normalized.get(CONF_AUTH_METHOD, AUTH_NONE)
     normalized[CONF_REMOTE_URL] = remote_url
@@ -172,6 +187,130 @@ def _normalize_remote_settings(user_input: dict[str, Any]) -> dict[str, Any]:
         normalized.pop(CONF_AUTH_USERNAME, None)
 
     return normalized
+
+
+def _conversation_agent_selector(
+    hass: HomeAssistant, agent_id: str
+) -> ConversationAgentSelector | ConstantSelector:
+    """Show an agent picker when Home Assistant can populate it."""
+    if hass.services.has_service("conversation", "process"):
+        return ConversationAgentSelector()
+    return ConstantSelector(
+        {
+            "value": agent_id,
+            "label": "Set up a Home Assistant conversation agent to choose one here.",
+            "translation_key": "conversation_unavailable.options",
+        }
+    )
+
+
+def _flatten_form(user_input: dict[str, Any]) -> dict[str, Any]:
+    """Unpack form sections while keeping config entry data flat."""
+    values = dict(user_input)
+    for name in (
+        "local_commits",
+        "remote_connection",
+        "github_webhook",
+        "polling",
+        "sync",
+        "maintenance",
+    ):
+        values.update(values.pop(name, {}))
+    return values
+
+
+def _remote_sections(
+    hass: HomeAssistant, identifier: str, current: Mapping[str, Any]
+) -> dict[Any, Any]:
+    """Build the same remote and webhook sections for setup and options."""
+    payload_url = webhook_url(hass, identifier)
+    webhook_fields = {
+        vol.Optional(_WEBHOOK_PAYLOAD_URL, default=payload_url): ConstantSelector(
+            {"value": payload_url}
+        ),
+        vol.Optional(
+            CONF_WEBHOOK_SECRET,
+            default=current.get(CONF_WEBHOOK_SECRET, ""),
+        ): TextSelector(
+            TextSelectorConfig(type=TextSelectorType.PASSWORD)
+        ),
+    }
+    return {
+        vol.Required("remote_connection"): section(
+            vol.Schema(
+                {
+                    vol.Optional(
+                        CONF_REMOTE_URL,
+                        default=current.get(CONF_REMOTE_URL, ""),
+                    ): str,
+                    vol.Optional(
+                        CONF_AUTH_METHOD,
+                        default=current.get(CONF_AUTH_METHOD, AUTH_NONE),
+                    ): vol.In(
+                        {
+                            AUTH_NONE: "None",
+                            AUTH_TOKEN: "Personal Access Token",
+                            AUTH_SSH: "SSH Key",
+                        }
+                    ),
+                    vol.Optional(
+                        CONF_AUTH_TOKEN,
+                        default=current.get(CONF_AUTH_TOKEN, ""),
+                    ): str,
+                    vol.Optional(
+                        CONF_AUTH_USERNAME,
+                        default=current.get(
+                            CONF_AUTH_USERNAME,
+                            DEFAULT_TOKEN_AUTH_USERNAME,
+                        ),
+                    ): str,
+                    vol.Optional(
+                        CONF_SSH_KEY_PATH,
+                        default=current.get(CONF_SSH_KEY_PATH, ""),
+                    ): str,
+                }
+            )
+        ),
+        vol.Required("github_webhook"): section(vol.Schema(webhook_fields)),
+        vol.Required("polling"): section(
+            vol.Schema(
+                {
+                    vol.Required(
+                        CONF_REMOTE_POLLING,
+                        default=current.get(CONF_REMOTE_POLLING, True),
+                    ): bool,
+                    vol.Required(
+                        CONF_FETCH_INTERVAL,
+                        default=current.get(
+                            CONF_FETCH_INTERVAL, DEFAULT_FETCH_INTERVAL
+                        ),
+                    ): vol.All(int, vol.Range(min=60, max=3600)),
+                }
+            )
+        ),
+        vol.Required("sync"): section(
+            vol.Schema(
+                {
+                    vol.Required(
+                        CONF_AUTO_PULL,
+                        default=current.get(CONF_AUTO_PULL, False),
+                    ): bool,
+                    vol.Required(
+                        CONF_AUTO_PUSH,
+                        default=current.get(CONF_AUTO_PUSH, True),
+                    ): bool,
+                    vol.Required(
+                        CONF_PRE_DEPLOY_CHECK,
+                        default=current.get(CONF_PRE_DEPLOY_CHECK, False),
+                    ): bool,
+                    vol.Required(
+                        CONF_PRE_DEPLOY_FAIL_OPEN,
+                        default=current.get(CONF_PRE_DEPLOY_FAIL_OPEN, False),
+                    ): bool,
+                }
+            )
+        ),
+    }
 
 
 def _parse_secrets_files(raw: str) -> list[str] | None:
@@ -257,7 +396,7 @@ class GitHaPpensConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=vol.Schema(
                 {
                     vol.Required(
-                        CONF_REPO_PATH, default=DEFAULT_REPO_PATH
+                        CONF_REPO_PATH, default=self.hass.config.config_dir
                     ): str,
                     vol.Required(CONF_GIT_USER, default=""): str,
                     vol.Required(CONF_GIT_EMAIL, default=""): str,
@@ -279,9 +418,6 @@ class GitHaPpensConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_AUTO_COMMIT, default=True): bool,
-                    vol.Required(CONF_AUTO_PUSH, default=True): bool,
-                    vol.Required(CONF_AUTO_PULL, default=False): bool,
-                    vol.Required(CONF_PRE_DEPLOY_CHECK, default=False): bool,
                     vol.Required(
                         CONF_COMMIT_INTERVAL,
                         default=DEFAULT_COMMIT_INTERVAL,
@@ -291,15 +427,11 @@ class GitHaPpensConfigFlow(ConfigFlow, domain=DOMAIN):
                         default=DEFAULT_SCAN_INTERVAL,
                     ): vol.All(int, vol.Range(min=10, max=3600)),
                     vol.Required(
-                        CONF_FETCH_INTERVAL,
-                        default=DEFAULT_FETCH_INTERVAL,
-                    ): vol.All(int, vol.Range(min=60, max=3600)),
-                    vol.Required(
                         CONF_AI_COMMIT_MESSAGES, default=False
                     ): bool,
                     vol.Optional(
                         CONF_AI_AGENT_ID, default=""
-                    ): ConversationAgentSelector({}),
+                    ): _conversation_agent_selector(self.hass, ""),
                 }
             ),
         )
@@ -311,10 +443,12 @@ class GitHaPpensConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
+            user_input = _flatten_form(user_input)
             errors = _validate_remote_settings(user_input)
 
             if not errors:
                 self._data.update(_normalize_remote_settings(user_input))
+                self._data[CONF_WEBHOOK_ID] = self.flow_id
                 # Set defaults for missing optional fields
                 self._data.setdefault(CONF_REMOTE_URL, "")
                 self._data.setdefault(CONF_AUTH_METHOD, AUTH_NONE)
@@ -333,24 +467,7 @@ class GitHaPpensConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="remote",
             data_schema=vol.Schema(
-                {
-                    vol.Optional(CONF_REMOTE_URL, default=""): str,
-                    vol.Optional(
-                        CONF_AUTH_METHOD, default=AUTH_NONE
-                    ): vol.In(
-                        {
-                            AUTH_NONE: "None",
-                            AUTH_TOKEN: "Personal Access Token",
-                            AUTH_SSH: "SSH Key",
-                        }
-                    ),
-                    vol.Optional(CONF_AUTH_TOKEN, default=""): str,
-                    vol.Optional(
-                        CONF_AUTH_USERNAME,
-                        default=DEFAULT_TOKEN_AUTH_USERNAME,
-                    ): str,
-                    vol.Optional(CONF_SSH_KEY_PATH, default=""): str,
-                }
+                _remote_sections(self.hass, self.flow_id, self._data)
             ),
             errors=errors,
         )
@@ -1335,6 +1452,7 @@ class GitHaPpensOptionsFlow(OptionsFlow):
         """Manage general options."""
         errors: dict[str, str] = {}
         if user_input is not None:
+            user_input = _flatten_form(user_input)
             errors = _validate_remote_settings(user_input)
             if not errors:
                 normalized = _normalize_remote_settings(user_input)
@@ -1345,7 +1463,11 @@ class GitHaPpensOptionsFlow(OptionsFlow):
                 self.hass.config_entries.async_update_entry(
                     self._config_entry, data=new_data
                 )
-                return self.async_create_entry(title="", data=normalized)
+                options = {
+                    key: value for key, value in normalized.items()
+                    if key != CONF_WEBHOOK_SECRET
+                }
+                return self.async_create_entry(title="", data=options)
 
         current = self._config_entry.data
 
@@ -1353,102 +1475,76 @@ class GitHaPpensOptionsFlow(OptionsFlow):
             step_id="general",
             data_schema=vol.Schema(
                 {
-                    vol.Required(
-                        CONF_GIT_USER,
-                        default=current.get(CONF_GIT_USER, ""),
-                    ): str,
-                    vol.Required(
-                        CONF_GIT_EMAIL,
-                        default=current.get(CONF_GIT_EMAIL, ""),
-                    ): str,
-                    vol.Required(
-                        CONF_AUTO_COMMIT,
-                        default=current.get(CONF_AUTO_COMMIT, True),
-                    ): bool,
-                    vol.Required(
-                        CONF_AUTO_PUSH,
-                        default=current.get(CONF_AUTO_PUSH, True),
-                    ): bool,
-                    vol.Required(
-                        CONF_AUTO_PULL,
-                        default=current.get(CONF_AUTO_PULL, False),
-                    ): bool,
-                    vol.Required(
-                        CONF_PRE_DEPLOY_CHECK,
-                        default=current.get(CONF_PRE_DEPLOY_CHECK, False),
-                    ): bool,
-                    vol.Required(
-                        CONF_COMMIT_INTERVAL,
-                        default=current.get(
-                            CONF_COMMIT_INTERVAL, DEFAULT_COMMIT_INTERVAL
+                    vol.Required("local_commits"): section(
+                        vol.Schema(
+                            {
+                                vol.Required(
+                                    CONF_GIT_USER,
+                                    default=current.get(CONF_GIT_USER, ""),
+                                ): str,
+                                vol.Required(
+                                    CONF_GIT_EMAIL,
+                                    default=current.get(CONF_GIT_EMAIL, ""),
+                                ): str,
+                                vol.Required(
+                                    CONF_SCAN_INTERVAL,
+                                    default=current.get(
+                                        CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL
+                                    ),
+                                ): vol.All(int, vol.Range(min=10, max=3600)),
+                                vol.Required(
+                                    CONF_AUTO_COMMIT,
+                                    default=current.get(CONF_AUTO_COMMIT, True),
+                                ): bool,
+                                vol.Required(
+                                    CONF_COMMIT_INTERVAL,
+                                    default=current.get(
+                                        CONF_COMMIT_INTERVAL, DEFAULT_COMMIT_INTERVAL
+                                    ),
+                                ): vol.All(int, vol.Range(min=30, max=86400)),
+                                vol.Required(
+                                    CONF_AI_COMMIT_MESSAGES,
+                                    default=current.get(CONF_AI_COMMIT_MESSAGES, False),
+                                ): bool,
+                                vol.Optional(
+                                    CONF_AI_AGENT_ID,
+                                    default=current.get(CONF_AI_AGENT_ID, ""),
+                                ): _conversation_agent_selector(
+                                    self.hass, current.get(CONF_AI_AGENT_ID, "")
+                                ),
+                            }
                         ),
-                    ): vol.All(int, vol.Range(min=30, max=86400)),
-                    vol.Required(
-                        CONF_SCAN_INTERVAL,
-                        default=current.get(
-                            CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL
-                        ),
-                    ): vol.All(int, vol.Range(min=10, max=3600)),
-                    vol.Required(
-                        CONF_FETCH_INTERVAL,
-                        default=current.get(
-                            CONF_FETCH_INTERVAL, DEFAULT_FETCH_INTERVAL
-                        ),
-                    ): vol.All(int, vol.Range(min=60, max=3600)),
-                    vol.Required(
-                        CONF_AUTO_GC,
-                        default=current.get(CONF_AUTO_GC, DEFAULT_AUTO_GC),
-                    ): bool,
-                    vol.Required(
-                        CONF_AUTO_GC_INTERVAL_DAYS,
-                        default=current.get(
-                            CONF_AUTO_GC_INTERVAL_DAYS,
-                            DEFAULT_AUTO_GC_INTERVAL_DAYS,
-                        ),
-                    ): vol.All(
-                        int,
-                        vol.Range(
-                            min=AUTO_GC_INTERVAL_MIN_DAYS,
-                            max=AUTO_GC_INTERVAL_MAX_DAYS,
-                        ),
+                        {"collapsed": True},
                     ),
-                    vol.Optional(
-                        CONF_REMOTE_URL,
-                        default=current.get(CONF_REMOTE_URL, ""),
-                    ): str,
-                    vol.Optional(
-                        CONF_AUTH_METHOD,
-                        default=current.get(CONF_AUTH_METHOD, AUTH_NONE),
-                    ): vol.In(
-                        {
-                            AUTH_NONE: "None",
-                            AUTH_TOKEN: "Personal Access Token",
-                            AUTH_SSH: "SSH Key",
-                        }
+                    **_remote_sections(
+                        self.hass,
+                        current.get(CONF_WEBHOOK_ID, self._config_entry.entry_id),
+                        current,
                     ),
-                    vol.Optional(
-                        CONF_AUTH_TOKEN,
-                        default=current.get(CONF_AUTH_TOKEN, ""),
-                    ): str,
-                    vol.Optional(
-                        CONF_AUTH_USERNAME,
-                        default=current.get(
-                            CONF_AUTH_USERNAME,
-                            DEFAULT_TOKEN_AUTH_USERNAME,
+                    vol.Required("maintenance"): section(
+                        vol.Schema(
+                            {
+                                vol.Required(
+                                    CONF_AUTO_GC,
+                                    default=current.get(CONF_AUTO_GC, DEFAULT_AUTO_GC),
+                                ): bool,
+                                vol.Required(
+                                    CONF_AUTO_GC_INTERVAL_DAYS,
+                                    default=current.get(
+                                        CONF_AUTO_GC_INTERVAL_DAYS,
+                                        DEFAULT_AUTO_GC_INTERVAL_DAYS,
+                                    ),
+                                ): vol.All(
+                                    int,
+                                    vol.Range(
+                                        min=AUTO_GC_INTERVAL_MIN_DAYS,
+                                        max=AUTO_GC_INTERVAL_MAX_DAYS,
+                                    ),
+                                ),
+                            }
                         ),
-                    ): str,
-                    vol.Optional(
-                        CONF_SSH_KEY_PATH,
-                        default=current.get(CONF_SSH_KEY_PATH, ""),
-                    ): str,
-                    vol.Required(
-                        CONF_AI_COMMIT_MESSAGES,
-                        default=current.get(CONF_AI_COMMIT_MESSAGES, False),
-                    ): bool,
-                    vol.Optional(
-                        CONF_AI_AGENT_ID,
-                        default=current.get(CONF_AI_AGENT_ID, ""),
-                    ): ConversationAgentSelector({}),
+                        {"collapsed": True},
+                    ),
                 }
             ),
             errors=errors,

@@ -20,23 +20,15 @@
         "description": "स्वचालित commit व्यवहार कॉन्फ़िगर करें।",
         "data": {
           "auto_commit": "फ़ाइल बदलने पर auto-commit सक्षम करें",
-          "auto_push": "हर commit के बाद auto-push सक्षम करें",
-          "auto_pull": "Remote से auto-pull सक्षम करें",
-          "pre_deploy_check": "लागू करने से पहले रिमोट परिवर्तनों को सत्यापित करें",
           "commit_interval": "Auto-commit विलंब अंतराल (सेकंड)",
           "scan_interval": "स्टेटस पोलिंग अंतराल (सेकंड)",
-          "fetch_interval": "रिमोट फ़ेच अंतराल (सेकंड)",
           "ai_commit_messages": "Commit संदेशों के लिए AI का उपयोग करें",
           "ai_agent_id": "Conversation agent"
         },
         "data_description": {
           "auto_commit": "जब कॉन्फ़िगरेशन फ़ाइलें बदलती हैं, तो स्वचालित रूप से commit करता है।",
-          "auto_push": "हर auto-commit के बाद स्वचालित रूप से remote repository पर push करता है। कॉन्फ़िगर किया गया remote आवश्यक है।",
-          "auto_pull": "जब remote repository में नए commits का पता चलता है, तो स्वचालित रूप से pull करता है। कॉन्फ़िगर किया गया remote आवश्यक है।",
-          "pre_deploy_check": "पुल के बाद Home Assistant कॉन्फ़िगरेशन जाँच चलाता है। विफल होने पर, पुल को अंतिम कार्यशील स्थिति में वापस कर दिया जाता है। इसके लिए रिपॉजिटरी पथ के रूप में कॉन्फ़िगरेशन निर्देशिका आवश्यक है।",
           "commit_interval": "अंतिम बदलाव के बाद स्वचालित commit से पहले प्रतीक्षा के सेकंड। न्यूनतम 30, अधिकतम 86400 (24 घंटे).",
           "scan_interval": "Sensor अपडेट के लिए git status कितनी बार जांचा जाए। न्यूनतम 10, अधिकतम 3600 (1 घंटा).",
-          "fetch_interval": "नए कमिट्स की जांच के लिए रिमोट से कितनी बार फ़ेच करना है। न्यूनतम 60, अधिकतम 3600।",
           "ai_commit_messages": "Git diff से वर्णनात्मक commit संदेश उत्पन्न करने के लिए एक कॉन्फ़िगर किए गए AI conversation agent का उपयोग करें।",
           "ai_agent_id": "उपयोग करने वाला conversation agent। Home Assistant के default conversation agent का उपयोग करने के लिए इसे खाली छोड़ें।"
         }
@@ -44,19 +36,43 @@
       "remote": {
         "title": "Remote Repository (वैकल्पिक)",
         "description": "Push/pull के लिए एक remote repository कॉन्फ़िगर करें। छोड़ने के लिए URL खाली छोड़ें।",
-        "data": {
-          "remote_url": "Remote URL",
-          "auth_method": "प्रमाणीकरण विधि",
-          "auth_token": "व्यक्तिगत एक्सेस token",
-          "auth_username": "प्रमाणीकरण उपयोगकर्ता नाम (केवल token)",
-          "ssh_key_path": "SSH निजी कुंजी पथ"
-        },
-        "data_description": {
-          "remote_url": "Git remote URL (उदा. https://github.com/user/repo.git या git@github.com:user/repo.git).",
-          "auth_method": "Remote के साथ प्रमाणीकरण की विधि।",
-          "auth_token": "HTTPS प्रमाणीकरण के लिए व्यक्तिगत एक्सेस token।",
-          "auth_username": "HTTPS token के साथ उपयोग किया जाने वाला उपयोगकर्ता नाम। मौजूदा GitHub और GitLab सेटअप oauth2 रख सकते हैं। Bitbucket आम तौर पर repository access token के लिए x-token-auth या API token के लिए x-bitbucket-api-token-auth उपयोग करता है।",
-          "ssh_key_path": "SSH निजी कुंजी फ़ाइल का पथ (उदा. /config/.ssh/id_ed25519)."
+        "sections": {
+          "remote_connection": {
+            "data": {
+              "remote_url": "Remote URL",
+              "auth_method": "प्रमाणीकरण विधि",
+              "auth_token": "व्यक्तिगत एक्सेस token",
+              "auth_username": "प्रमाणीकरण उपयोगकर्ता नाम (केवल token)",
+              "ssh_key_path": "SSH निजी कुंजी पथ"
+            },
+            "data_description": {
+              "remote_url": "Git remote URL (उदा. https://github.com/user/repo.git या git@github.com:user/repo.git).",
+              "auth_method": "Remote के साथ प्रमाणीकरण की विधि।",
+              "auth_token": "HTTPS प्रमाणीकरण के लिए व्यक्तिगत एक्सेस token।",
+              "auth_username": "HTTPS token के साथ उपयोग किया जाने वाला उपयोगकर्ता नाम। मौजूदा GitHub और GitLab सेटअप oauth2 रख सकते हैं। Bitbucket आम तौर पर repository access token के लिए x-token-auth या API token के लिए x-bitbucket-api-token-auth उपयोग करता है।",
+              "ssh_key_path": "SSH निजी कुंजी फ़ाइल का पथ (उदा. /config/.ssh/id_ed25519)."
+            }
+          },
+          "polling": {
+            "data": {
+              "fetch_interval": "रिमोट फ़ेच अंतराल (सेकंड)"
+            },
+            "data_description": {
+              "fetch_interval": "नए कमिट्स की जांच के लिए रिमोट से कितनी बार फ़ेच करना है। न्यूनतम 60, अधिकतम 3600।"
+            }
+          },
+          "sync": {
+            "data": {
+              "auto_pull": "Remote से auto-pull सक्षम करें",
+              "auto_push": "हर commit के बाद auto-push सक्षम करें",
+              "pre_deploy_check": "लागू करने से पहले रिमोट परिवर्तनों को सत्यापित करें"
+            },
+            "data_description": {
+              "auto_pull": "जब remote repository में नए commits का पता चलता है, तो स्वचालित रूप से pull करता है। कॉन्फ़िगर किया गया remote आवश्यक है।",
+              "auto_push": "हर auto-commit के बाद स्वचालित रूप से remote repository पर push करता है। कॉन्फ़िगर किया गया remote आवश्यक है।",
+              "pre_deploy_check": "पुल के बाद Home Assistant कॉन्फ़िगरेशन जाँच चलाता है। विफल होने पर, पुल को अंतिम कार्यशील स्थिति में वापस कर दिया जाता है। इसके लिए रिपॉजिटरी पथ के रूप में कॉन्फ़िगरेशन निर्देशिका आवश्यक है।"
+            }
+          }
         }
       }
     },
@@ -86,7 +102,13 @@
           "sops": "सीक्रेट एन्क्रिप्शन (SOPS)"
         }
       },
-      "restore": {"title": "कॉन्फ़िगरेशन पुनर्स्थापित करें", "menu_options": {"restore_recent": "हाल का कमिट चुनें", "restore_sha": "पुराने कमिट का SHA दर्ज करें"}},
+      "restore": {
+        "title": "कॉन्फ़िगरेशन पुनर्स्थापित करें",
+        "menu_options": {
+          "restore_recent": "हाल का कमिट चुनें",
+          "restore_sha": "पुराने कमिट का SHA दर्ज करें"
+        }
+      },
       "restore_recent": {
         "title": "हाल का कमिट चुनें",
         "description": "**वर्तमान HEAD (पहले से सक्रिय और चयन योग्य नहीं):**\n{head_commit}\n\nवर्तमान HEAD को वापस लेने के लिए उसके ठीक नीचे वाला पहला कमिट चुनें। पुनर्स्थापना एक नया कमिट बनाती है जिसकी ट्रैक की गई कॉन्फ़िगरेशन चुनी गई पिछली स्थिति से मेल खाती है।",
@@ -102,49 +124,83 @@
       "restore_confirm": {
         "title": "पुनर्स्थापना की पुष्टि करें",
         "description": "आप `{target_hash}` — **{target_message}**, {target_author} ({target_time}) पुनर्स्थापित करने वाले हैं।\n\nHEAD रीसेट या इतिहास दोबारा लिखे बिना नया कमिट बनेगा। कमिट से पहले Home Assistant कॉन्फ़िगरेशन जाँचा जाएगा।\n\n**वापस लिए जाने वाले नए कमिट ({commit_count})**\n{commits}\n\n**ट्रैक की गई फ़ाइलों में बदलाव ({file_count})**\n{files}\n\n**आँकड़े:** +{additions} / -{deletions}; बाइनरी फ़ाइलें: {binary_files}",
-        "data": {"restore_confirm": "मैं समझता हूँ और इस कॉन्फ़िगरेशन को पुनर्स्थापित करना चाहता हूँ", "restore_push": "पुनर्स्थापना कमिट को रिमोट पर पुश करें"},
-        "data_description": {"restore_confirm": "आवश्यक सुरक्षा पुष्टि।", "restore_push": "पुश विफल होने पर मान्य कमिट स्थानीय रूप से रहता है और बाद में पुश किया जा सकता है।"}
+        "data": {
+          "restore_confirm": "मैं समझता हूँ और इस कॉन्फ़िगरेशन को पुनर्स्थापित करना चाहता हूँ",
+          "restore_push": "पुनर्स्थापना कमिट को रिमोट पर पुश करें"
+        },
+        "data_description": {
+          "restore_confirm": "आवश्यक सुरक्षा पुष्टि।",
+          "restore_push": "पुश विफल होने पर मान्य कमिट स्थानीय रूप से रहता है और बाद में पुश किया जा सकता है।"
+        }
       },
       "general": {
         "title": "सामान्य सेटिंग्स",
         "description": "अपनी git-ha-ppens सेटिंग्स समायोजित करें।",
-        "data": {
-          "git_user": "Git उपयोगकर्ता नाम",
-          "git_email": "Git ईमेल",
-          "auto_commit": "Auto-commit सक्षम करें",
-          "auto_push": "हर commit के बाद auto-push सक्षम करें",
-          "auto_pull": "Remote से auto-pull सक्षम करें",
-          "pre_deploy_check": "लागू करने से पहले रिमोट परिवर्तनों को सत्यापित करें",
-          "commit_interval": "Auto-commit विलंब अंतराल (सेकंड)",
-          "scan_interval": "स्टेटस पोलिंग अंतराल (सेकंड)",
-          "fetch_interval": "रिमोट फ़ेच अंतराल (सेकंड)",
-          "auto_gc": "स्वचालित Git गार्बेज कलेक्शन",
-          "auto_gc_interval_days": "गार्बेज कलेक्शन अंतराल (दिन)",
-          "remote_url": "Remote URL",
-          "auth_method": "प्रमाणीकरण विधि",
-          "auth_token": "व्यक्तिगत एक्सेस token",
-          "auth_username": "प्रमाणीकरण उपयोगकर्ता नाम (केवल token)",
-          "ssh_key_path": "SSH निजी कुंजी पथ",
-          "ai_commit_messages": "Commit संदेशों के लिए AI का उपयोग करें",
-          "ai_agent_id": "Conversation agent"
-        },
-        "data_description": {
-          "git_user": "वह नाम जो commit लेखक के रूप में दिखाई देगा।",
-          "git_email": "वह ईमेल जो commit लेखक के रूप में दिखाई देगा।",
-          "auto_commit": "जब कॉन्फ़िगरेशन फ़ाइलें बदलती हैं, तो स्वचालित रूप से commit करता है।",
-          "auto_push": "हर auto-commit के बाद स्वचालित रूप से remote repository पर push करता है। कॉन्फ़िगर किया गया remote आवश्यक है।",
-          "auto_pull": "जब remote repository में नए commits का पता चलता है, तो स्वचालित रूप से pull करता है। कॉन्फ़िगर किया गया remote आवश्यक है।",
-          "pre_deploy_check": "पुल के बाद Home Assistant कॉन्फ़िगरेशन जाँच चलाता है। विफल होने पर, पुल को अंतिम कार्यशील स्थिति में वापस कर दिया जाता है। इसके लिए रिपॉजिटरी पथ के रूप में कॉन्फ़िगरेशन निर्देशिका आवश्यक है।",
-          "commit_interval": "अंतिम बदलाव के बाद स्वचालित commit से पहले प्रतीक्षा के सेकंड। न्यूनतम 30, अधिकतम 86400 (24 घंटे).",
-          "scan_interval": "Sensor अपडेट के लिए git status कितनी बार जांचा जाए। न्यूनतम 10, अधिकतम 3600 (1 घंटा).",
-          "fetch_interval": "नए कमिट्स की जांच के लिए रिमोट से कितनी बार फ़ेच करना है। न्यूनतम 60, अधिकतम 3600।",
-          "auto_gc": "बाधित Git ऑपरेशनों से बची अस्थायी फ़ाइलें हटाने के लिए समय-समय पर सामान्य `git gc` चलाता है। केवल दो सप्ताह से पुराना डेटा हटाया जाता है और इतिहास कभी दोबारा नहीं लिखा जाता।",
-          "auto_gc_interval_days": "स्वचालित रन के बीच दिनों की संख्या। न्यूनतम 1, अधिकतम 30।",
-          "remote_url": "Git remote URL (उदा. https://github.com/user/repo.git या git@github.com:user/repo.git).",
-          "auth_method": "Remote के साथ प्रमाणीकरण की विधि।",
-          "auth_token": "HTTPS प्रमाणीकरण के लिए व्यक्तिगत एक्सेस token।",
-          "auth_username": "HTTPS token के साथ उपयोग किया जाने वाला उपयोगकर्ता नाम। मौजूदा GitHub और GitLab सेटअप oauth2 रख सकते हैं। Bitbucket आम तौर पर repository access token के लिए x-token-auth या API token के लिए x-bitbucket-api-token-auth उपयोग करता है।",
-          "ssh_key_path": "SSH निजी कुंजी फ़ाइल का पथ (उदा. /config/.ssh/id_ed25519)."
+        "sections": {
+          "local_commits": {
+            "data": {
+              "git_user": "Git उपयोगकर्ता नाम",
+              "git_email": "Git ईमेल",
+              "scan_interval": "स्टेटस पोलिंग अंतराल (सेकंड)",
+              "auto_commit": "Auto-commit सक्षम करें",
+              "commit_interval": "Auto-commit विलंब अंतराल (सेकंड)",
+              "ai_commit_messages": "Commit संदेशों के लिए AI का उपयोग करें",
+              "ai_agent_id": "Conversation agent"
+            },
+            "data_description": {
+              "git_user": "वह नाम जो commit लेखक के रूप में दिखाई देगा।",
+              "git_email": "वह ईमेल जो commit लेखक के रूप में दिखाई देगा।",
+              "scan_interval": "Sensor अपडेट के लिए git status कितनी बार जांचा जाए। न्यूनतम 10, अधिकतम 3600 (1 घंटा).",
+              "auto_commit": "जब कॉन्फ़िगरेशन फ़ाइलें बदलती हैं, तो स्वचालित रूप से commit करता है।",
+              "commit_interval": "अंतिम बदलाव के बाद स्वचालित commit से पहले प्रतीक्षा के सेकंड। न्यूनतम 30, अधिकतम 86400 (24 घंटे)."
+            }
+          },
+          "remote_connection": {
+            "data": {
+              "remote_url": "Remote URL",
+              "auth_method": "प्रमाणीकरण विधि",
+              "auth_token": "व्यक्तिगत एक्सेस token",
+              "auth_username": "प्रमाणीकरण उपयोगकर्ता नाम (केवल token)",
+              "ssh_key_path": "SSH निजी कुंजी पथ"
+            },
+            "data_description": {
+              "remote_url": "Git remote URL (उदा. https://github.com/user/repo.git या git@github.com:user/repo.git).",
+              "auth_method": "Remote के साथ प्रमाणीकरण की विधि।",
+              "auth_token": "HTTPS प्रमाणीकरण के लिए व्यक्तिगत एक्सेस token।",
+              "auth_username": "HTTPS token के साथ उपयोग किया जाने वाला उपयोगकर्ता नाम। मौजूदा GitHub और GitLab सेटअप oauth2 रख सकते हैं। Bitbucket आम तौर पर repository access token के लिए x-token-auth या API token के लिए x-bitbucket-api-token-auth उपयोग करता है।",
+              "ssh_key_path": "SSH निजी कुंजी फ़ाइल का पथ (उदा. /config/.ssh/id_ed25519)."
+            }
+          },
+          "polling": {
+            "data": {
+              "fetch_interval": "रिमोट फ़ेच अंतराल (सेकंड)"
+            },
+            "data_description": {
+              "fetch_interval": "नए कमिट्स की जांच के लिए रिमोट से कितनी बार फ़ेच करना है। न्यूनतम 60, अधिकतम 3600।"
+            }
+          },
+          "sync": {
+            "data": {
+              "auto_pull": "Remote से auto-pull सक्षम करें",
+              "auto_push": "हर commit के बाद auto-push सक्षम करें",
+              "pre_deploy_check": "लागू करने से पहले रिमोट परिवर्तनों को सत्यापित करें"
+            },
+            "data_description": {
+              "auto_pull": "जब remote repository में नए commits का पता चलता है, तो स्वचालित रूप से pull करता है। कॉन्फ़िगर किया गया remote आवश्यक है।",
+              "auto_push": "हर auto-commit के बाद स्वचालित रूप से remote repository पर push करता है। कॉन्फ़िगर किया गया remote आवश्यक है।",
+              "pre_deploy_check": "पुल के बाद Home Assistant कॉन्फ़िगरेशन जाँच चलाता है। विफल होने पर, पुल को अंतिम कार्यशील स्थिति में वापस कर दिया जाता है। इसके लिए रिपॉजिटरी पथ के रूप में कॉन्फ़िगरेशन निर्देशिका आवश्यक है।"
+            }
+          },
+          "maintenance": {
+            "data": {
+              "auto_gc": "स्वचालित Git गार्बेज कलेक्शन",
+              "auto_gc_interval_days": "गार्बेज कलेक्शन अंतराल (दिन)"
+            },
+            "data_description": {
+              "auto_gc": "बाधित Git ऑपरेशनों से बची अस्थायी फ़ाइलें हटाने के लिए समय-समय पर सामान्य `git gc` चलाता है। केवल दो सप्ताह से पुराना डेटा हटाया जाता है और इतिहास कभी दोबारा नहीं लिखा जाता।",
+              "auto_gc_interval_days": "स्वचालित रन के बीच दिनों की संख्या। न्यूनतम 1, अधिकतम 30।"
+            }
+          }
         }
       },
       "gitignore": {

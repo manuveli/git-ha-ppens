@@ -1,4 +1,11 @@
 {
+  "selector": {
+    "conversation_unavailable": {
+      "options": {
+        "value": "Set up a Home Assistant conversation agent to choose one here."
+      }
+    }
+  },
   "config": {
     "step": {
       "user": {
@@ -20,43 +27,77 @@
         "description": "Configure automatic commit behavior.",
         "data": {
           "auto_commit": "Enable auto-commit on file changes",
-          "auto_push": "Enable auto-push after each commit",
-          "auto_pull": "Enable auto-pull from remote",
-          "pre_deploy_check": "Validate remote changes before applying",
           "commit_interval": "Auto-commit debounce interval (seconds)",
-          "scan_interval": "Status polling interval (seconds)",
+          "scan_interval": "Local Git status refresh (seconds)",
           "ai_commit_messages": "Use AI for commit messages",
-          "ai_agent_id": "Conversation agent",
-          "fetch_interval": "Remote fetch interval (seconds)"
+          "ai_agent_id": "Conversation agent for AI commits"
         },
         "data_description": {
           "auto_commit": "Automatically commit when configuration files change.",
-          "auto_push": "Automatically push to the remote repository after each auto-commit. Requires a configured remote.",
-          "auto_pull": "Automatically pull new commits from the remote repository when detected. Requires a configured remote.",
-          "pre_deploy_check": "Run a Home Assistant configuration check after pulling. If it fails, the pull is rolled back to the last working state. Requires the configuration directory as the repository path.",
           "commit_interval": "Wait this many seconds after the last change before auto-committing. Minimum 30, maximum 86400 (24h).",
-          "scan_interval": "How often to poll the git status for sensor updates. Minimum 10, maximum 3600.",
+          "scan_interval": "Refresh branch, last commit, and uncommitted changes from the local checkout. Remote Git checks use their own schedule. Minimum 10, maximum 3600.",
           "ai_commit_messages": "Use a configured AI conversation agent to generate descriptive commit messages from the git diff.",
-          "ai_agent_id": "Conversation agent to use. Leave empty to use Home Assistant's default conversation agent.",
-          "fetch_interval": "How often to fetch from the remote to check for new commits. Minimum 60, maximum 3600."
+          "ai_agent_id": "Used when AI commit messages are enabled. Leave empty to use Home Assistant’s default conversation agent."
         }
       },
       "remote": {
-        "title": "Remote Repository (Optional)",
-        "description": "Configure a remote repository for push/pull. Leave the URL empty to skip.",
-        "data": {
-          "remote_url": "Remote URL",
-          "auth_method": "Authentication method",
-          "auth_token": "Personal access token",
-          "auth_username": "Authentication username (token only)",
-          "ssh_key_path": "SSH private key path"
-        },
-        "data_description": {
-          "remote_url": "The git remote URL (e.g., https://github.com/user/repo.git or git@github.com:user/repo.git).",
-          "auth_method": "How to authenticate with the remote.",
-          "auth_token": "Personal access token for HTTPS authentication.",
-          "auth_username": "Username paired with the HTTPS token. Existing GitHub and GitLab setups can keep oauth2. Bitbucket commonly uses x-token-auth for repository access tokens or x-bitbucket-api-token-auth for API tokens.",
-          "ssh_key_path": "Path to the SSH private key file (e.g., /config/.ssh/id_ed25519)."
+        "title": "Remote Repository and Webhook",
+        "description": "Set the Git remote to enable sync. The GitHub webhook is optional.",
+        "sections": {
+          "remote_connection": {
+            "name": "Remote connection",
+            "data": {
+              "remote_url": "Remote URL",
+              "auth_method": "Authentication method",
+              "auth_token": "Personal access token",
+              "auth_username": "Authentication username (token only)",
+              "ssh_key_path": "SSH private key path"
+            },
+            "data_description": {
+              "remote_url": "The git remote URL (e.g., https://github.com/user/repo.git or git@github.com:user/repo.git).",
+              "auth_method": "How to authenticate with the remote.",
+              "auth_token": "Personal access token for HTTPS authentication.",
+              "auth_username": "Username paired with the HTTPS token. Existing GitHub and GitLab setups can keep oauth2. Bitbucket commonly uses x-token-auth for repository access tokens or x-bitbucket-api-token-auth for API tokens.",
+              "ssh_key_path": "Path to the SSH private key file (e.g., /config/.ssh/id_ed25519)."
+            }
+          },
+          "github_webhook": {
+            "name": "GitHub webhook",
+            "data": {
+              "webhook_secret": "GitHub webhook secret"
+            },
+            "data_description": {
+              "webhook_secret": "Use the same random secret as GitHub, at least 32 printable ASCII characters without spaces. Leave blank to disable the webhook."
+            },
+            "description": "Copy the generated payload URL below. Set GitHub Content type to application/json and select Just the push event. To change the hostname, update Home Assistant’s external URL in Settings → System → Network."
+          },
+          "polling": {
+            "name": "Remote polling",
+            "description": "Check the Git remote on a schedule. Keep this on if you want a backup for missed webhooks.",
+            "data": {
+              "remote_polling": "Poll the remote repository",
+              "fetch_interval": "Remote fetch interval (seconds)"
+            },
+            "data_description": {
+              "remote_polling": "Enable periodic remote synchronization and startup remote branch discovery.",
+              "fetch_interval": "Check the remote on this schedule when remote polling is enabled. Webhooks trigger their own fetches. Minimum 60, maximum 3600."
+            }
+          },
+          "sync": {
+            "name": "Sync and validation",
+            "data": {
+              "auto_pull": "Enable auto-pull from remote",
+              "auto_push": "Enable auto-push after each commit",
+              "pre_deploy_check": "Validate remote changes before applying",
+              "pre_deploy_fail_open": "Allow merges if the checker is unavailable"
+            },
+            "data_description": {
+              "auto_pull": "Apply incoming commits automatically after a webhook or polling fetch. Leave this off to fetch without applying changes.",
+              "auto_push": "Automatically push to the remote repository after each auto-commit. Requires a configured remote.",
+              "pre_deploy_check": "Check incoming merges to the Home Assistant configuration directory. Other repositories skip this check.",
+              "pre_deploy_fail_open": "Applies when remote validation is enabled. Configuration errors still trigger rollback, and snapshot restores still require a successful check."
+            }
+          }
         }
       }
     },
@@ -68,7 +109,9 @@
       "token_requires_https": "Token authentication requires an https:// remote URL (or http:// for a local network host).",
       "token_required": "A personal access token is required for token authentication.",
       "auth_username_required": "An authentication username is required for token authentication.",
-      "ssh_key_not_found": "The specified SSH key file does not exist."
+      "ssh_key_not_found": "The specified SSH key file does not exist.",
+      "invalid_webhook_secret": "Use at least 32 printable ASCII characters without spaces.",
+      "webhook_requires_remote": "Configure a Git remote before enabling the webhook."
     },
     "abort": {
       "already_configured": "This configuration path is already configured."
@@ -127,44 +170,92 @@
       },
       "general": {
         "title": "General Settings",
-        "description": "Adjust your git-ha-ppens settings.",
-        "data": {
-          "git_user": "Git user name",
-          "git_email": "Git email",
-          "auto_commit": "Enable auto-commit",
-          "auto_push": "Enable auto-push after each commit",
-          "auto_pull": "Enable auto-pull from remote",
-          "pre_deploy_check": "Validate remote changes before applying",
-          "commit_interval": "Auto-commit debounce interval (seconds)",
-          "scan_interval": "Status polling interval (seconds)",
-          "remote_url": "Remote URL",
-          "auth_method": "Authentication method",
-          "auth_token": "Personal access token",
-          "auth_username": "Authentication username (token only)",
-          "ssh_key_path": "SSH private key path",
-          "ai_commit_messages": "Use AI for commit messages",
-          "ai_agent_id": "Conversation agent",
-          "fetch_interval": "Remote fetch interval (seconds)",
-          "auto_gc": "Automatic Git garbage collection",
-          "auto_gc_interval_days": "Garbage collection interval (days)"
-        },
-        "data_description": {
-          "git_user": "The name that will appear as the commit author.",
-          "git_email": "The email that will appear as the commit author.",
-          "auto_commit": "Automatically commit when configuration files change.",
-          "auto_push": "Automatically push to the remote repository after each auto-commit. Requires a configured remote.",
-          "auto_pull": "Automatically pull new commits from the remote repository when detected. Requires a configured remote.",
-          "pre_deploy_check": "Run a Home Assistant configuration check after pulling. If it fails, the pull is rolled back to the last working state. Requires the configuration directory as the repository path.",
-          "commit_interval": "Wait this many seconds after the last change before auto-committing. Minimum 30, maximum 86400 (24h).",
-          "scan_interval": "How often to poll the git status for sensor updates. Minimum 10, maximum 3600.",
-          "fetch_interval": "How often to fetch from the remote to check for new commits. Minimum 60, maximum 3600.",
-          "auto_gc": "Periodically run a standard `git gc` to remove leftover temporary files from interrupted Git operations. Only data older than two weeks is removed, and history is never rewritten.",
-          "auto_gc_interval_days": "Days between automatic garbage collection runs. Minimum 1, maximum 30.",
-          "remote_url": "The git remote URL (e.g., https://github.com/user/repo.git or git@github.com:user/repo.git).",
-          "auth_method": "How to authenticate with the remote.",
-          "auth_token": "Personal access token for HTTPS authentication.",
-          "auth_username": "Username paired with the HTTPS token. Existing GitHub and GitLab setups can keep oauth2. Bitbucket commonly uses x-token-auth for repository access tokens or x-bitbucket-api-token-auth for API tokens.",
-          "ssh_key_path": "Path to the SSH private key file (e.g., /config/.ssh/id_ed25519)."
+        "sections": {
+          "local_commits": {
+            "name": "Local Git",
+            "data": {
+              "git_user": "Git user name",
+              "git_email": "Git email",
+              "scan_interval": "Local Git status refresh (seconds)",
+              "auto_commit": "Enable auto-commit",
+              "commit_interval": "Auto-commit debounce interval (seconds)",
+              "ai_commit_messages": "Use AI for commit messages",
+              "ai_agent_id": "Conversation agent for AI commits"
+            },
+            "data_description": {
+              "git_user": "The name that will appear as the commit author.",
+              "git_email": "The email that will appear as the commit author.",
+              "scan_interval": "Refresh branch, last commit, and uncommitted changes from the local checkout. Remote Git checks use their own schedule. Minimum 10, maximum 3600.",
+              "auto_commit": "Automatically commit when configuration files change.",
+              "commit_interval": "Wait this many seconds after the last change before auto-committing. Minimum 30, maximum 86400 (24h).",
+              "ai_agent_id": "Used when AI commit messages are enabled. Leave empty to use Home Assistant’s default conversation agent."
+            }
+          },
+          "remote_connection": {
+            "name": "Remote connection",
+            "data": {
+              "remote_url": "Remote URL",
+              "auth_method": "Authentication method",
+              "auth_token": "Personal access token",
+              "auth_username": "Authentication username (token only)",
+              "ssh_key_path": "SSH private key path"
+            },
+            "data_description": {
+              "remote_url": "The git remote URL (e.g., https://github.com/user/repo.git or git@github.com:user/repo.git).",
+              "auth_method": "How to authenticate with the remote.",
+              "auth_token": "Personal access token for HTTPS authentication.",
+              "auth_username": "Username paired with the HTTPS token. Existing GitHub and GitLab setups can keep oauth2. Bitbucket commonly uses x-token-auth for repository access tokens or x-bitbucket-api-token-auth for API tokens.",
+              "ssh_key_path": "Path to the SSH private key file (e.g., /config/.ssh/id_ed25519)."
+            }
+          },
+          "github_webhook": {
+            "name": "GitHub webhook",
+            "data": {
+              "webhook_secret": "GitHub webhook secret"
+            },
+            "data_description": {
+              "webhook_secret": "Use the same random secret as GitHub, at least 32 printable ASCII characters without spaces. Leave blank to disable the webhook."
+            },
+            "description": "Copy the generated payload URL below. Set GitHub Content type to application/json and select Just the push event. To change the hostname, update Home Assistant’s external URL in Settings → System → Network."
+          },
+          "polling": {
+            "name": "Remote polling",
+            "description": "Check the Git remote on a schedule. Keep this on if you want a backup for missed webhooks.",
+            "data": {
+              "remote_polling": "Poll the remote repository",
+              "fetch_interval": "Remote fetch interval (seconds)"
+            },
+            "data_description": {
+              "remote_polling": "Turn off periodic remote synchronization and startup remote branch discovery. Local status checks, pushes after auto-commit, manual operations and signed push notifications remain available.",
+              "fetch_interval": "Check the remote on this schedule when remote polling is enabled. Webhooks trigger their own fetches. Minimum 60, maximum 3600."
+            }
+          },
+          "sync": {
+            "name": "Sync and validation",
+            "data": {
+              "auto_pull": "Enable auto-pull from remote",
+              "auto_push": "Enable auto-push after each commit",
+              "pre_deploy_check": "Validate remote changes before applying",
+              "pre_deploy_fail_open": "Allow merges if the checker is unavailable"
+            },
+            "data_description": {
+              "auto_pull": "Apply incoming commits automatically after a webhook or polling fetch. Leave this off to fetch without applying changes.",
+              "auto_push": "Automatically push to the remote repository after each auto-commit. Requires a configured remote.",
+              "pre_deploy_check": "Check incoming merges to the Home Assistant configuration directory. Other repositories skip this check.",
+              "pre_deploy_fail_open": "Applies when remote validation is enabled. Configuration errors still trigger rollback, and snapshot restores still require a successful check."
+            }
+          },
+          "maintenance": {
+            "name": "Git maintenance",
+            "data": {
+              "auto_gc": "Automatic Git garbage collection",
+              "auto_gc_interval_days": "Garbage collection interval (days)"
+            },
+            "data_description": {
+              "auto_gc": "Periodically run a standard `git gc` to remove leftover temporary files from interrupted Git operations. Only data older than two weeks is removed, and history is never rewritten.",
+              "auto_gc_interval_days": "Days between automatic garbage collection runs. Minimum 1, maximum 30."
+            }
+          }
         }
       },
       "gitignore": {
@@ -228,6 +319,8 @@
       }
     },
     "error": {
+      "invalid_webhook_secret": "Use at least 32 printable ASCII characters without spaces.",
+      "webhook_requires_remote": "Configure a Git remote before enabling the webhook.",
       "invalid_remote_url": "Invalid remote URL. Must start with https://, git@, or ssh:// (http:// is allowed for local network hosts).",
       "http_requires_local_host": "Unencrypted http:// remotes are only allowed for local network hosts (private IP address, localhost, or a .local, .lan, .home.arpa, or .internal name). Use https:// or SSH for other hosts.",
       "token_requires_https": "Token authentication requires an https:// remote URL (or http:// for a local network host).",
